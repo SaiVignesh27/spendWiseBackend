@@ -1,4 +1,4 @@
-# SpendWise API
+# Vekivo API
 
 Spring Boot 3 / Java 21 REST API with PostgreSQL, Flyway migrations, BCrypt passwords, short-lived JWT access tokens, and rotating hashed refresh tokens.
 
@@ -71,7 +71,7 @@ Failed logins are logged as `result=rejected` without the email, and refresh-tok
 
 ## Security notes
 
-- Access tokens are HS256, 15 minutes, and must carry issuer `spendwise-api`, audience `spendwise-app` and type `access`. Refresh tokens are opaque, hashed at rest and rotated on every use. Reusing a rotated token ends every session of that user.
+- Access tokens are HS256, 15 minutes, and must carry issuer `vekivo-api`, audience `vekivo-app` and type `access`. Refresh tokens are opaque, hashed at rest and rotated on every use. Reusing a rotated token ends every session of that user.
 - Changing a password ends every session of that account.
 - Not yet implemented: rate limiting on `/auth/login` and `/auth/signup`. Apply it at the hosting proxy or add a limiter that trusts the real client IP.
 ## Endpoints

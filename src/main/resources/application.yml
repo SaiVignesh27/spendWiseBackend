@@ -1,6 +1,6 @@
 spring:
   application:
-    name: spendwise-api
+    name: vekivo-api
   datasource:
     url: jdbc:postgresql://${PGHOST}:${PGPORT}/${PGDATABASE}?sslmode=${PGSSLMODE:require}
     username: ${PGUSER}

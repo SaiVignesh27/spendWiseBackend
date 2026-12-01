@@ -21,4 +21,4 @@ jobs:
       - name: Build and run tests
         run: mvn -B verify
       - name: Build the container image
-        run: docker build -t spendwise-api:ci .
+        run: docker build -t vekivo-api:ci .

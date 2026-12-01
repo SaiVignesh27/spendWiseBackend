@@ -9,9 +9,9 @@ RUN mvn -B -q package
 
 FROM eclipse-temurin:21-jre
 WORKDIR /app
-RUN groupadd --system spendwise && useradd --system --gid spendwise --no-create-home spendwise
-COPY --from=build /workspace/target/spendwise-api-0.1.0.jar app.jar
-USER spendwise
+RUN groupadd --system vekivo && useradd --system --gid vekivo --no-create-home vekivo
+COPY --from=build /workspace/target/vekivo-api-0.1.0.jar app.jar
+USER vekivo
 EXPOSE 8080
 # Size the heap to the container limit; die fast on OOM so the orchestrator restarts the instance.
 ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError"
