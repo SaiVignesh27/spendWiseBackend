@@ -18,7 +18,7 @@ The API uses the Neon Postgres database. There is no local database container.
    PGSSLMODE=require
    ```
 
-   Use the **direct (unpooled)** host. Copy the values from `DATABASE_URL_UNPOOLED` in the project-root `.env.local` (written by `neon env pull`). Optionally set `APP_ADMIN_EMAIL` and `APP_ADMIN_PASSWORD` to bootstrap an administrator.
+   Use the **direct (unpooled)** host. Copy the values from `DATABASE_URL_UNPOOLED` in the project-root `.env.local` (written by `neon env pull`).
 
 2. Generate a base64-encoded JWT key and paste it into `JWT_SECRET`:
 
@@ -55,11 +55,11 @@ Get-Content .env | Where-Object { $_ -match '^[A-Za-z_][A-Za-z0-9_]*=' } | ForEa
 mvn spring-boot:run
 ```
 
-Anyone can create a regular account with POST /api/v1/auth/signup (the app's Create account screen uses it); the response includes tokens, so the user is signed in immediately. Administrators can also provision regular accounts from the protected user-management screen. To provision an administrator on startup, set both `APP_ADMIN_EMAIL` and `APP_ADMIN_PASSWORD` in the trusted runtime environment; newly created accounts must meet the password policy described above. The account is created only if that email does not exist. Never expose or commit bootstrap credentials or JWT secrets.
+Anyone can create an account with POST /api/v1/auth/signup (the app's Create account screen uses it); the response includes tokens, so the user is signed in immediately. Passwords must meet the password policy described above. Never commit or share JWT secrets or database credentials.
 
 ### Deploy to Railway
 
-Deploy this directory as the backend service (set the service root directory to `backend`). Set `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, and `PGSSLMODE=require` to the Neon direct (unpooled) connection values, plus a strong random `JWT_SECRET`. Optionally set `APP_ADMIN_EMAIL` and `APP_ADMIN_PASSWORD` to bootstrap the first administrator. Set all of these as Railway variables; never put them in the repository.
+Deploy this directory as the backend service (set the service root directory to `backend`). Set `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, and `PGSSLMODE=require` to the Neon direct (unpooled) connection values, plus a strong random `JWT_SECRET`. Set all of these as Railway variables; never put them in the repository.
 ## Logs and observability
 
 Each API call writes one line: method, path, status and total time, for example `http method=POST path=/api/v1/auth/login status=401 ms=1934`. Business flows (`auth.login`, `auth.signup`, `auth.refresh`, `expense.*`, `budget.*`, `dashboard.*`) write one line per timed step, so a slow step is visible, for example `flow=auth.login step=verify-password ms=401`. Every line carries `rid` (request id) and `user` (authenticated user id) when known. Request bodies, tokens and passwords are never logged.
@@ -69,8 +69,7 @@ Failed logins are logged as `result=rejected` without the email, and refresh-tok
 ## Security notes
 
 - Access tokens are HS256, 15 minutes, and must carry issuer `spendwise-api`, audience `spendwise-app` and type `access`. Refresh tokens are opaque, hashed at rest and rotated on every use. Reusing a rotated token ends every session of that user.
-- Changing a password, or an admin resetting it, ends every session of that account.
-- Admins manage regular accounts only. They have no personal expenses, budgets or salary.
+- Changing a password ends every session of that account.
 - Not yet implemented: rate limiting on `/auth/login` and `/auth/signup`. Apply it at the hosting proxy or add a limiter that trusts the real client IP.
 ## Endpoints
 
@@ -80,10 +79,5 @@ Failed logins are logged as `result=rejected` without the email, and refresh-tok
 - `GET /api/v1/users/me/budgets/alerts`; `PUT /api/v1/users/me/budgets/alerts/{id}/read` (persisted, per-budget configurable threshold notifications)
 - `GET|POST /api/v1/users/me/salaries`; `PUT /api/v1/users/me/salaries/{id}`. Each regular account has one salary record; edit it instead of creating another.
 - `GET /api/v1/users/me/dashboard`, `/analytics`, `/reports/expenses.csv`. Analytics accepts optional `paymentMethod` (`CASH`, `CARD`, `UPI`, `BANK_TRANSFER`) and `paymentPlatform` (`GOOGLE_PAY`, `PHONEPE`, `PAYTM`, `BHIM`, `AMAZON_PAY`, `OTHER`) filters; selecting a platform limits results to UPI.
-- ADMIN-only: `GET /api/v1/admin/dashboard` returns 30-day account activity, monthly account growth, budget risk/utilization, six-month spending trend, current-month category breakdown, top spending accounts, and recent expense activity. It does not expose a single all-user monthly-spend total metric.
-- ADMIN-only: `GET /api/v1/admin/users`
-- ADMIN-only: `PUT /api/v1/admin/users/{userId}` updates another regular user's name, email, and optionally resets their password without requiring the current password
-- ADMIN-only, selected-user scoped: `GET /api/v1/admin/users/{userId}/expenses` and `/analytics` (supports the same optional payment filters); `POST|PUT|DELETE /api/v1/admin/users/{userId}/expenses[/{expenseId}]`
-- ADMIN-only: `POST /api/v1/admin/users` creates a regular user account
 
 Money fields use `BigDecimal` and are stored as PostgreSQL `NUMERIC(12,2)`. UPI expenses include a selected payment app (`GOOGLE_PAY`, `PHONEPE`, `PAYTM`, `BHIM`, `AMAZON_PAY`, or `OTHER`). Expenses, budgets, and salaries are scoped to their authenticated owner. Migration V4 retains the most recently effective salary record per account and removes older salary-history records before enforcing one record per account. Migration V5 adds configurable budget alert percentages and notification read state.

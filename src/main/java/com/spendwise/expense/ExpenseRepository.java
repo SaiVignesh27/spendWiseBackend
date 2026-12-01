@@ -16,7 +16,15 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
     List<Expense> findTop20ByUserIdOrderByExpenseDateTimeDesc(UUID userId);
     @EntityGraph(attributePaths = "user")
     List<Expense> findTop10ByOrderByExpenseDateTimeDesc();
-    List<Expense> findTop500ByUserIdOrderByExpenseDateTimeDesc(UUID userId);
+    @Query("""
+        select e from Expense e
+        where e.user.id = :userId
+          and e.expenseDateTime >= :from
+          and e.expenseDateTime < :to
+        order by e.expenseDateTime desc
+        """)
+    List<Expense> findRecentInRange(@Param("userId") UUID userId, @Param("from") Instant from,
+                                    @Param("to") Instant to, Pageable pageable);
     List<Expense> findAllByUserIdOrderByExpenseDateTimeDesc(UUID userId);
     Optional<Expense> findByIdAndUserId(UUID id, UUID userId);
 

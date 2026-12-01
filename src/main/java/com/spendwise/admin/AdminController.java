@@ -175,9 +175,16 @@ public class AdminController {
     @GetMapping("/users/{userId}/expenses")
     @Transactional(readOnly = true)
     List<AdminExpenseView> recentExpenses(@AuthenticationPrincipal UserPrincipal principal,
-                                          @PathVariable UUID userId) {
+                                          @PathVariable UUID userId,
+                                          @RequestParam(required = false) Instant from,
+                                          @RequestParam(required = false) Instant to) {
         requireManagedUser(principal, userId);
-        return expenses.findTop500ByUserIdOrderByExpenseDateTimeDesc(userId).stream()
+        Instant start = from == null ? Instant.EPOCH : from;
+        Instant end = to == null ? Instant.parse("9999-12-31T23:59:59Z") : to;
+        if (!start.isBefore(end)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "'from' must be before 'to'");
+        }
+        return expenses.findRecentInRange(userId, start, end, PageRequest.of(0, 500)).stream()
                 .map(AdminExpenseView::from).toList();
     }
 
