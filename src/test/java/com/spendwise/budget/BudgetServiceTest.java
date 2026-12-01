@@ -17,7 +17,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
-import org.mockito.ArgumentCaptor;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
@@ -71,13 +70,34 @@ class BudgetServiceTest {
                 org.mockito.ArgumentMatchers.eq(month), any(), any()))
                 .thenReturn(List.of(spending));
         when(alerts.findAlertKeysByUserIdAndMonth(userId, month)).thenReturn(List.of());
+        when(alerts.insertIfAbsent(any(), eq(userId), eq(budget.getId()), eq(75), any())).thenReturn(1);
         BudgetService service = new BudgetService(budgets, alerts, expenses, users);
         service.evaluateAlerts(userId, month);
 
-        ArgumentCaptor<BudgetAlert> captor = ArgumentCaptor.forClass(BudgetAlert.class);
-        verify(alerts).save(captor.capture());
-        assertEquals(List.of(75), captor.getAllValues().stream()
-                .map(BudgetAlert::getThresholdPercentage).toList());
+        verify(alerts).insertIfAbsent(any(), eq(userId), eq(budget.getId()), eq(75),
+                eq(new BigDecimal("80.00")));
+    }
+
+    @Test
+    void duplicateAlertInsertIsANoOpAndDoesNotThrow() {
+        UUID userId = UUID.randomUUID();
+        User user = new User(userId, "A User", "user@example.test", "hash", "USER", "ACTIVE");
+        LocalDate month = LocalDate.of(2026, 11, 1);
+        Budget budget = new Budget(UUID.randomUUID(), user, "Monthly", null, month,
+                new BigDecimal("100.00"), 75);
+        when(budgets.findAllByUserIdAndBudgetMonthOrderByNameAsc(userId, month)).thenReturn(List.of(budget));
+        BudgetRepository.BudgetSpending spending = org.mockito.Mockito.mock(BudgetRepository.BudgetSpending.class);
+        when(spending.getBudgetId()).thenReturn(budget.getId());
+        when(spending.getSpentAmount()).thenReturn(new BigDecimal("80.00"));
+        when(budgets.findMonthlySpendingByUserId(eq(userId), eq(month), any(), any()))
+                .thenReturn(List.of(spending));
+        // Another transaction inserted the same (budget, threshold) after our pre-check: ON CONFLICT yields 0 rows.
+        when(alerts.findAlertKeysByUserIdAndMonth(userId, month)).thenReturn(List.of());
+        when(alerts.insertIfAbsent(any(), eq(userId), eq(budget.getId()), eq(75), any())).thenReturn(0);
+
+        new BudgetService(budgets, alerts, expenses, users).evaluateAlerts(userId, month);
+
+        verify(alerts).insertIfAbsent(any(), eq(userId), eq(budget.getId()), eq(75), any());
     }
 
     @Test

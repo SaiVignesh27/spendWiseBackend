@@ -2,6 +2,7 @@ package com.spendwise.dashboard;
 
 import com.spendwise.budget.BudgetRepository;
 import com.spendwise.budget.Budget;
+import com.spendwise.common.AppZone;
 import com.spendwise.common.FlowLog;
 import com.spendwise.expense.ExpenseController.ExpenseView;
 import com.spendwise.expense.ExpenseRepository;
@@ -14,7 +15,6 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -41,13 +41,13 @@ public class DashboardController {
 
     @GetMapping("/dashboard")
     DashboardSummary summary(@AuthenticationPrincipal UserPrincipal principal) {
-        LocalDate month = LocalDate.now(ZoneOffset.UTC).withDayOfMonth(1);
-        Instant from = month.atStartOfDay().toInstant(ZoneOffset.UTC);
-        Instant to = month.plusMonths(1).atStartOfDay().toInstant(ZoneOffset.UTC);
+        LocalDate month = AppZone.currentMonth();
+        Instant from = AppZone.startOfMonth(month);
+        Instant to = AppZone.startOfNextMonth(month);
         BigDecimal spent = FlowLog.step(DASHBOARD, "spent", () -> expenses.sumByUserAndDateRange(principal.id(), from, to));
         BigDecimal salary = FlowLog.step(DASHBOARD, "salary", () -> salaries
                 .findFirstByUserIdAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(
-                        principal.id(), LocalDate.now(ZoneOffset.UTC))
+                        principal.id(), AppZone.today())
                 .map(SalaryRecord::getTakeHomeSalary).orElse(BigDecimal.ZERO));
         List<Budget> monthlyBudgets = FlowLog.step(DASHBOARD, "budgets",
                 () -> budgets.findAllByUserIdAndBudgetMonthOrderByNameAsc(principal.id(), month));
@@ -67,17 +67,17 @@ public class DashboardController {
                                @RequestParam(required = false) String paymentMethod,
                                @RequestParam(required = false) String paymentPlatform) {
         PaymentFilter filter = PaymentFilter.from(paymentMethod, paymentPlatform);
-        LocalDate current = LocalDate.now(ZoneOffset.UTC).withDayOfMonth(1);
+        LocalDate current = AppZone.currentMonth();
         List<YearMonth> months = MonthlyTrend.lastSixMonths(current);
         Map<String, BigDecimal> totals = FlowLog.step(ANALYTICS, "monthly-trend", () -> MonthlyTrend.totalsByMonth(
-                expenses.sumMonthlyByUserFiltered(principal.id(), MonthlyTrend.startUtc(months.getFirst()),
-                        MonthlyTrend.startUtc(months.getLast().plusMonths(1)),
+                expenses.sumMonthlyByUserFiltered(principal.id(), MonthlyTrend.startOfMonth(months.getFirst()),
+                        MonthlyTrend.startOfMonth(months.getLast().plusMonths(1)),
                         filter.paymentMethod(), filter.paymentPlatform())));
         List<MonthlyTotal> monthly = months.stream()
                 .map(month -> new MonthlyTotal(month.toString(), totals.getOrDefault(month.toString(), BigDecimal.ZERO)))
                 .toList();
-        Instant start = current.atStartOfDay().toInstant(ZoneOffset.UTC);
-        Instant end = current.plusMonths(1).atStartOfDay().toInstant(ZoneOffset.UTC);
+        Instant start = AppZone.startOfMonth(current);
+        Instant end = AppZone.startOfNextMonth(current);
         List<CategoryTotal> categories = FlowLog.step(ANALYTICS, "categories", () -> expenses
                 .sumByUserAndCategoryAndDateRangeFiltered(
                         principal.id(), start, end, filter.paymentMethod(), filter.paymentPlatform()).stream()

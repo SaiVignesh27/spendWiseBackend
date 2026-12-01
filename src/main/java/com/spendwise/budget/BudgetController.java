@@ -1,5 +1,6 @@
 package com.spendwise.budget;
 
+import com.spendwise.common.AppZone;
 import com.spendwise.security.UserPrincipal;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Digits;
@@ -41,7 +42,7 @@ public class BudgetController {
     List<BudgetView> list(@AuthenticationPrincipal UserPrincipal principal,
                           @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate month) {
         requireRegularUser(principal);
-        return budgetService.list(principal.id(), month == null ? LocalDate.now().withDayOfMonth(1) : month.withDayOfMonth(1));
+        return budgetService.list(principal.id(), month == null ? AppZone.currentMonth() : month.withDayOfMonth(1));
     }
 
     @PostMapping

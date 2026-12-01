@@ -1,6 +1,7 @@
 package com.spendwise.expense;
 
 import com.spendwise.budget.BudgetService;
+import com.spendwise.common.AppZone;
 import com.spendwise.common.FlowLog;
 import com.spendwise.expense.ExpenseController.ExpenseRequest;
 import com.spendwise.expense.ExpenseController.ExpenseView;
@@ -8,13 +9,13 @@ import com.spendwise.user.User;
 import com.spendwise.user.UserRepository;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,6 +24,8 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class ExpenseService {
     private static final Logger LOG = LoggerFactory.getLogger(ExpenseService.class);
+    static final int MAX_UNRANGED_ROWS = 1000;
+    static final int MAX_SEARCH_LENGTH = 100;
     private static final Set<String> UPI_APPS = Set.of("GOOGLE_PAY", "PHONEPE", "PAYTM", "BHIM", "AMAZON_PAY", "OTHER");
 
     private final ExpenseRepository expenses;
@@ -36,19 +39,22 @@ public class ExpenseService {
     }
 
     @Transactional(readOnly = true)
-    public List<ExpenseView> list(UUID userId, Instant from, Instant to, String category) {
+    public List<ExpenseView> list(UUID userId, Instant from, Instant to, String category, String q) {
+        String search = likePattern(normalizeSearch(q));
         List<Expense> results;
         if (from != null && to != null) {
             if (!from.isBefore(to)) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "'from' must be before 'to'");
             }
-            results = FlowLog.step("expense.list", "query", () -> expenses.findFiltered(userId, from, to, normalize(category)));
-        } else if (from == null && to == null && category == null) {
-            results = FlowLog.step("expense.list", "query", () -> expenses.findAllByUserIdOrderByExpenseDateTimeDesc(userId));
+            results = FlowLog.step("expense.list", "query", () -> expenses.findFiltered(userId, from, to, normalize(category), search));
+        } else if (from == null && to == null) {
+            // Without a range, return only the newest MAX_UNRANGED_ROWS expenses (older history needs a date range).
+            results = FlowLog.step("expense.list", "query", () -> expenses.findRecentFiltered(
+                    userId, normalize(category), search, PageRequest.of(0, MAX_UNRANGED_ROWS)));
         } else {
             Instant start = from == null ? Instant.EPOCH : from;
             Instant end = to == null ? Instant.parse("9999-12-31T23:59:59Z") : to;
-            results = FlowLog.step("expense.list", "query", () -> expenses.findFiltered(userId, start, end, normalize(category)));
+            results = FlowLog.step("expense.list", "query", () -> expenses.findFiltered(userId, start, end, normalize(category), search));
         }
         LOG.info("flow=expense.list rows={}", results.size());
         return results.stream().map(ExpenseView::from).toList();
@@ -105,6 +111,30 @@ public class ExpenseService {
         return category == null || category.isBlank() ? null : category.trim();
     }
 
+    /** Trimmed search text, or null when blank. Longer than MAX_SEARCH_LENGTH is a 400. */
+    static String normalizeSearch(String q) {
+        if (q == null || q.isBlank()) return null;
+        String term = q.trim();
+        if (term.length() > MAX_SEARCH_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "'q' must be at most " + MAX_SEARCH_LENGTH + " characters");
+        }
+        return term;
+    }
+
+    /**
+     * Builds the bound LIKE pattern: lowercase, wrapped in %...%, with %, _ and the escape char '!'
+     * escaped so user text matches literally. Returns null when there is no search.
+     */
+    static String likePattern(String term) {
+        if (term == null) return null;
+        String escaped = term.toLowerCase(Locale.ROOT)
+                .replace("!", "!!")
+                .replace("%", "!%")
+                .replace("_", "!_");
+        return "%" + escaped + "%";
+    }
+
     private String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
     }
@@ -132,6 +162,6 @@ public class ExpenseService {
     }
 
     private LocalDate budgetMonth(Instant dateTime) {
-        return dateTime.atZone(ZoneOffset.UTC).toLocalDate().withDayOfMonth(1);
+        return AppZone.monthOf(dateTime);
     }
 }

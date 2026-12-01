@@ -38,9 +38,10 @@ public class ExpenseController {
     List<ExpenseView> list(@AuthenticationPrincipal UserPrincipal principal,
                            @RequestParam(required = false) Instant from,
                            @RequestParam(required = false) Instant to,
-                           @RequestParam(required = false) String category) {
+                           @RequestParam(required = false) String category,
+                           @RequestParam(required = false) String q) {
         requireRegularUser(principal);
-        return expenseService.list(principal.id(), from, to, category);
+        return expenseService.list(principal.id(), from, to, category, q);
     }
 
     @PostMapping

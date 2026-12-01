@@ -21,7 +21,10 @@ public class ApiExceptionHandler {
     @ExceptionHandler(MethodArgumentNotValidException.class)
     ResponseEntity<Map<String, Object>> handleValidation(MethodArgumentNotValidException exception) {
         String message = exception.getBindingResult().getFieldErrors().stream()
-                .findFirst().map(error -> error.getField() + ": " + error.getDefaultMessage())
+                // Cross-field rules (@AssertTrue) already read as a full sentence; don't prefix them with the field name.
+                .findFirst().map(error -> "AssertTrue".equals(error.getCode())
+                        ? error.getDefaultMessage()
+                        : error.getField() + ": " + error.getDefaultMessage())
                 .orElse("Invalid request");
         return response(HttpStatus.BAD_REQUEST, message);
     }

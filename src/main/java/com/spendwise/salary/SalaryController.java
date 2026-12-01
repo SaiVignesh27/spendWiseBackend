@@ -2,7 +2,9 @@ package com.spendwise.salary;
 
 import com.spendwise.security.UserPrincipal;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotNull;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -72,9 +74,15 @@ public class SalaryController {
         }
     }
 
-    public record SalaryRequest(@NotNull @DecimalMin("0.00") BigDecimal grossSalary,
-                                @NotNull @DecimalMin("0.00") BigDecimal takeHomeSalary,
-                                @NotNull LocalDate effectiveFrom) {}
+    public record SalaryRequest(@NotNull @DecimalMin("0.00") @Digits(integer = 10, fraction = 2) BigDecimal grossSalary,
+                                @NotNull @DecimalMin("0.00") @Digits(integer = 10, fraction = 2) BigDecimal takeHomeSalary,
+                                @NotNull LocalDate effectiveFrom) {
+        // Null amounts are reported by @NotNull; this only compares when both are present.
+        @AssertTrue(message = "Take-home salary cannot be more than gross salary")
+        public boolean isTakeHomeWithinGross() {
+            return grossSalary == null || takeHomeSalary == null || takeHomeSalary.compareTo(grossSalary) <= 0;
+        }
+    }
     public record SalaryView(UUID id, BigDecimal grossSalary, BigDecimal takeHomeSalary, LocalDate effectiveFrom) {
         public static SalaryView from(SalaryRecord record) {
             return new SalaryView(record.getId(), record.getGrossSalary(), record.getTakeHomeSalary(),

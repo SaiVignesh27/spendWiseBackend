@@ -40,11 +40,14 @@ public class Budget {
     @Column(name = "created_at", nullable = false, insertable = false, updatable = false)
     private java.time.Instant createdAt;
 
+    /** Alert threshold used when a budget does not specify one; matches the V5 column default. */
+    public static final int DEFAULT_ALERT_PERCENTAGE = 80;
+
     protected Budget() {
     }
 
     public Budget(UUID id, User user, String name, String category, LocalDate budgetMonth, BigDecimal amount) {
-        this(id, user, name, category, budgetMonth, amount, 80);
+        this(id, user, name, category, budgetMonth, amount, DEFAULT_ALERT_PERCENTAGE);
     }
 
     public Budget(UUID id, User user, String name, String category, LocalDate budgetMonth,

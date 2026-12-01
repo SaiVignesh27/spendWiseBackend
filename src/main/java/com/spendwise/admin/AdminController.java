@@ -1,7 +1,9 @@
 package com.spendwise.admin;
 
+import com.spendwise.budget.Budget;
 import com.spendwise.budget.BudgetController.BudgetView;
 import com.spendwise.budget.BudgetService;
+import com.spendwise.common.AppZone;
 import com.spendwise.common.FlowLog;
 import com.spendwise.expense.ExpenseController.ExpenseView;
 import com.spendwise.expense.ExpenseRepository;
@@ -17,11 +19,12 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -52,17 +55,22 @@ public class AdminController {
     private final ExpenseService expenseService;
     private final AuthService authService;
     private final BudgetService budgetService;
+    private final AdminDashboardCache dashboardCache;
+
+    static final int USERS_DEFAULT_PAGE_SIZE = 50;
+    static final int USERS_MAX_PAGE_SIZE = 200;
 
     public AdminController(UserRepository users, ExpenseRepository expenses,
                            com.spendwise.budget.BudgetRepository budgets,
                            ExpenseService expenseService, AuthService authService,
-                           BudgetService budgetService) {
+                           BudgetService budgetService, AdminDashboardCache dashboardCache) {
         this.users = users;
         this.expenses = expenses;
         this.budgets = budgets;
         this.expenseService = expenseService;
         this.authService = authService;
         this.budgetService = budgetService;
+        this.dashboardCache = dashboardCache;
     }
 
     /** One call for the admin account view: profile, this month's spend, budgets and latest expenses. */
@@ -70,9 +78,9 @@ public class AdminController {
     @Transactional(readOnly = true)
     AccountOverview overview(@AuthenticationPrincipal UserPrincipal principal, @PathVariable UUID userId) {
         User owner = requireManagedUser(principal, userId);
-        LocalDate month = LocalDate.now(ZoneOffset.UTC).withDayOfMonth(1);
-        Instant from = month.atStartOfDay().toInstant(ZoneOffset.UTC);
-        Instant to = month.plusMonths(1).atStartOfDay().toInstant(ZoneOffset.UTC);
+        LocalDate month = AppZone.currentMonth();
+        Instant from = AppZone.startOfMonth(month);
+        Instant to = AppZone.startOfNextMonth(month);
         BigDecimal spent = FlowLog.step(OVERVIEW, "spent", () -> expenses.sumByUserAndDateRange(userId, from, to));
         List<BudgetView> budgetList = FlowLog.step(OVERVIEW, "budgets", () -> budgetService.list(userId, month));
         List<AdminExpenseView> recent = FlowLog.step(OVERVIEW, "recent", () ->
@@ -87,14 +95,18 @@ public class AdminController {
     @GetMapping("/dashboard")
     @Transactional(readOnly = true)
     AdminDashboard dashboard() {
+        return dashboardCache.get(this::buildDashboard);
+    }
+
+    private AdminDashboard buildDashboard() {
         Instant now = Instant.now();
-        LocalDate currentMonth = LocalDate.now(ZoneOffset.UTC).withDayOfMonth(1);
-        Instant monthStart = currentMonth.atStartOfDay().toInstant(ZoneOffset.UTC);
-        Instant nextMonthStart = currentMonth.plusMonths(1).atStartOfDay().toInstant(ZoneOffset.UTC);
+        LocalDate currentMonth = AppZone.currentMonth();
+        Instant monthStart = AppZone.startOfMonth(currentMonth);
+        Instant nextMonthStart = AppZone.startOfNextMonth(currentMonth);
 
         List<YearMonth> months = MonthlyTrend.lastSixMonths(currentMonth);
         Map<String, BigDecimal> totals = MonthlyTrend.totalsByMonth(expenses.sumMonthlyAll(
-                MonthlyTrend.startUtc(months.getFirst()), MonthlyTrend.startUtc(months.getLast().plusMonths(1))));
+                MonthlyTrend.startOfMonth(months.getFirst()), MonthlyTrend.startOfMonth(months.getLast().plusMonths(1))));
         List<MonthlyTotal> spendingTrend = months.stream()
                 .map(month -> new MonthlyTotal(month.toString(), totals.getOrDefault(month.toString(), BigDecimal.ZERO)))
                 .toList();
@@ -108,7 +120,7 @@ public class AdminController {
             BigDecimal percentage = budget.getSpentAmount().multiply(BigDecimal.valueOf(100))
                     .divide(budget.getBudgetAmount(), 2, RoundingMode.HALF_UP);
             totalBudgetUtilization = totalBudgetUtilization.add(percentage);
-            if (percentage.compareTo(BigDecimal.valueOf(80)) >= 0) budgetsAtRisk++;
+            if (isAtRisk(percentage, budget.getAlertPercentage())) budgetsAtRisk++;
             if (percentage.compareTo(BigDecimal.valueOf(100)) >= 0) budgetsOverLimit++;
         }
         BigDecimal averageBudgetUtilization = currentBudgets.isEmpty()
@@ -134,14 +146,30 @@ public class AdminController {
                 topSpenders, recentActivity);
     }
 
+    /** A budget is at risk once its utilization reaches its own alert threshold (null falls back to the default). */
+    static boolean isAtRisk(BigDecimal utilizationPercent, Integer alertPercentage) {
+        int threshold = alertPercentage == null ? Budget.DEFAULT_ALERT_PERCENTAGE : alertPercentage;
+        return utilizationPercent.compareTo(BigDecimal.valueOf(threshold)) >= 0;
+    }
+
+    /** Newest first. Without page/size this returns the first 50 users; size is capped at 200. */
     @GetMapping("/users")
-    List<UserView> listUsers() {
-        return users.findAllByOrderByCreatedAtDesc().stream().map(UserView::from).toList();
+    List<UserView> listUsers(@RequestParam(required = false) Integer page,
+                             @RequestParam(required = false) Integer size) {
+        return users.findAll(usersPageRequest(page, size)).stream().map(UserView::from).toList();
+    }
+
+    static PageRequest usersPageRequest(Integer page, Integer size) {
+        int safePage = page == null ? 0 : Math.max(page, 0);
+        int requested = size == null ? USERS_DEFAULT_PAGE_SIZE : size;
+        int safeSize = Math.min(Math.max(requested, 1), USERS_MAX_PAGE_SIZE);
+        return PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "createdAt"));
     }
 
     @PostMapping("/users")
     @ResponseStatus(HttpStatus.CREATED)
     com.spendwise.auth.AuthController.UserView createUser(@Valid @RequestBody CreateUserRequest request) {
+        dashboardCache.invalidate();
         return authService.createUser(request.fullName(), request.email(), request.password());
     }
 
@@ -149,14 +177,15 @@ public class AdminController {
     com.spendwise.auth.AuthController.UserView updateUser(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable UUID userId,
-            @Valid @RequestBody UpdateUserRequest request) {
+            @Valid @RequestBody UpdateUserRequest request,
+            HttpServletRequest httpRequest) {
         User user = requireManagedUser(principal, userId);
         if (!"USER".equals(user.getRole())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Administrators can only edit regular user accounts");
         }
-        return authService.updateManagedUser(
-                userId, request.fullName(), request.email(), request.newPassword());
+        return authService.updateManagedUser(principal.id(), userId, request.fullName(), request.email(),
+                request.newPassword(), request.adminCurrentPassword(), httpRequest.getRemoteAddr());
     }
 
     @PutMapping("/users/{userId}/status")
@@ -195,6 +224,7 @@ public class AdminController {
                                    com.spendwise.expense.ExpenseController.ExpenseRequest request) {
         User owner = requireManagedUser(principal, userId);
         ExpenseView expense = expenseService.create(userId, request);
+        dashboardCache.invalidate();
         return AdminExpenseView.from(expense, owner);
     }
 
@@ -205,6 +235,7 @@ public class AdminController {
                                    com.spendwise.expense.ExpenseController.ExpenseRequest request) {
         User owner = requireManagedUser(principal, userId);
         ExpenseView expense = expenseService.update(userId, expenseId, request);
+        dashboardCache.invalidate();
         return AdminExpenseView.from(expense, owner);
     }
 
@@ -214,6 +245,7 @@ public class AdminController {
                        @PathVariable UUID userId, @PathVariable UUID expenseId) {
         requireManagedUser(principal, userId);
         expenseService.delete(userId, expenseId);
+        dashboardCache.invalidate();
     }
 
     @GetMapping("/users/{userId}/analytics")
@@ -223,17 +255,17 @@ public class AdminController {
                                @RequestParam(required = false) String paymentPlatform) {
         requireManagedUser(principal, userId);
         PaymentFilter filter = PaymentFilter.from(paymentMethod, paymentPlatform);
-        LocalDate current = LocalDate.now(ZoneOffset.UTC).withDayOfMonth(1);
+        LocalDate current = AppZone.currentMonth();
         List<YearMonth> months = MonthlyTrend.lastSixMonths(current);
         Map<String, BigDecimal> totals = MonthlyTrend.totalsByMonth(expenses.sumMonthlyByUserFiltered(
-                userId, MonthlyTrend.startUtc(months.getFirst()),
-                MonthlyTrend.startUtc(months.getLast().plusMonths(1)),
+                userId, MonthlyTrend.startOfMonth(months.getFirst()),
+                MonthlyTrend.startOfMonth(months.getLast().plusMonths(1)),
                 filter.paymentMethod(), filter.paymentPlatform()));
         List<MonthlyTotal> monthly = months.stream()
                 .map(month -> new MonthlyTotal(month.toString(), totals.getOrDefault(month.toString(), BigDecimal.ZERO)))
                 .toList();
-        Instant start = current.atStartOfDay().toInstant(ZoneOffset.UTC);
-        Instant end = current.plusMonths(1).atStartOfDay().toInstant(ZoneOffset.UTC);
+        Instant start = AppZone.startOfMonth(current);
+        Instant end = AppZone.startOfNextMonth(current);
         List<CategoryTotal> categories = expenses.sumByUserAndCategoryAndDateRangeFiltered(
                 userId, start, end, filter.paymentMethod(), filter.paymentPlatform()).stream()
                 .map(total -> new CategoryTotal(total.getCategory(), total.getAmount())).toList();
@@ -260,7 +292,8 @@ public class AdminController {
                                     @NotBlank @Size(max = 72) String password) {}
     public record UpdateUserRequest(@NotBlank @Size(max = 100) String fullName,
                                     @NotBlank @Email @Size(max = 255) String email,
-                                    @Size(max = 72) String newPassword) {}
+                                    @Size(max = 72) String newPassword,
+                                    @Size(max = 72) String adminCurrentPassword) {}
     public record UpdateUserStatusRequest(
             @NotBlank @Pattern(regexp = "ACTIVE|INACTIVE") String status) {}
     public record AdminDashboard(long activeAccountsLast30Days, long newAccountsThisMonth,

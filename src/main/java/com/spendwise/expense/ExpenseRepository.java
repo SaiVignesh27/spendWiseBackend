@@ -5,11 +5,14 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.QueryHints;
 import org.springframework.data.repository.query.Param;
+import jakarta.persistence.QueryHint;
 
 public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
     List<Expense> findTop10ByUserIdOrderByExpenseDateTimeDesc(UUID userId);
@@ -25,8 +28,35 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
         """)
     List<Expense> findRecentInRange(@Param("userId") UUID userId, @Param("from") Instant from,
                                     @Param("to") Instant to, Pageable pageable);
-    List<Expense> findAllByUserIdOrderByExpenseDateTimeDesc(UUID userId);
     Optional<Expense> findByIdAndUserId(UUID id, UUID userId);
+
+    /**
+     * Newest rows first; the Pageable caps the result (used when no date range is sent).
+     * {@code search} is a lowercase LIKE pattern built by ExpenseService.likePattern, or null for no search.
+     */
+    @Query("""
+        select e from Expense e
+        where e.user.id = :userId
+          and (:category is null or e.category = :category)
+          and (:search is null or lower(e.item) like :search escape '!'
+               or lower(e.category) like :search escape '!'
+               or lower(e.paymentPlatform) like :search escape '!')
+        order by e.expenseDateTime desc
+        """)
+    List<Expense> findRecentFiltered(@Param("userId") UUID userId, @Param("category") String category,
+                                     @Param("search") String search, Pageable pageable);
+
+    /** Projection rows for CSV export. Must run inside a transaction; projections keep rows out of the persistence context. */
+    @QueryHints(@QueryHint(name = "org.hibernate.fetchSize", value = "500"))
+    @Query("""
+        select e.expenseDateTime as expenseDateTime, e.item as item, e.category as category,
+               e.paymentMethod as paymentMethod, e.transactionId as transactionId,
+               e.amount as amount, e.notes as notes
+        from Expense e
+        where e.user.id = :userId
+        order by e.expenseDateTime desc
+        """)
+    Stream<ExportRow> streamExportRows(@Param("userId") UUID userId);
 
     @Query("""
         select e from Expense e
@@ -34,10 +64,14 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
           and e.expenseDateTime >= :from
           and e.expenseDateTime < :to
           and (:category is null or e.category = :category)
+          and (:search is null or lower(e.item) like :search escape '!'
+               or lower(e.category) like :search escape '!'
+               or lower(e.paymentPlatform) like :search escape '!')
         order by e.expenseDateTime desc
         """)
     List<Expense> findFiltered(@Param("userId") UUID userId, @Param("from") Instant from,
-                               @Param("to") Instant to, @Param("category") String category);
+                               @Param("to") Instant to, @Param("category") String category,
+                               @Param("search") String search);
 
     @Query("select coalesce(sum(e.amount), 0) from Expense e where e.user.id = :userId and e.expenseDateTime >= :from and e.expenseDateTime < :to")
     java.math.BigDecimal sumByUserAndDateRange(@Param("userId") UUID userId,
@@ -127,6 +161,16 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
             @Param("userId") UUID userId, @Param("from") Instant from, @Param("to") Instant to,
             @Param("paymentMethod") String paymentMethod, @Param("paymentPlatform") String paymentPlatform);
 
+
+    interface ExportRow {
+        Instant getExpenseDateTime();
+        String getItem();
+        String getCategory();
+        String getPaymentMethod();
+        String getTransactionId();
+        BigDecimal getAmount();
+        String getNotes();
+    }
 
     interface CategoryTotal {
         String getCategory();

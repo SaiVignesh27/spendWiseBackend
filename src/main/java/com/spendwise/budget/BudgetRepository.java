@@ -15,13 +15,14 @@ public interface BudgetRepository extends JpaRepository<Budget, UUID> {
     Optional<Budget> findByIdAndUserId(UUID id, UUID userId);
 
     @Query("""
-        select b.id as budgetId, b.amount as budgetAmount, coalesce(sum(e.amount), 0) as spentAmount
+        select b.id as budgetId, b.amount as budgetAmount, b.alertPercentage as alertPercentage,
+               coalesce(sum(e.amount), 0) as spentAmount
         from Budget b
         left join Expense e on e.user.id = b.user.id
           and e.expenseDateTime >= :from and e.expenseDateTime < :to
           and (b.category is null or e.category = b.category)
         where b.budgetMonth = :month
-        group by b.id, b.amount
+        group by b.id, b.amount, b.alertPercentage
         order by b.id
         """)
     List<BudgetSpending> findMonthlySpending(@Param("month") LocalDate month,
@@ -46,6 +47,7 @@ public interface BudgetRepository extends JpaRepository<Budget, UUID> {
     interface BudgetSpending {
         UUID getBudgetId();
         BigDecimal getBudgetAmount();
+        Integer getAlertPercentage();
         BigDecimal getSpentAmount();
     }
 }

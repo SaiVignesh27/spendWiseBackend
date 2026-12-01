@@ -28,6 +28,9 @@ public class User {
     @Column(nullable = false, length = 20)
     private String status;
 
+    @Column(name = "pwd_version", nullable = false)
+    private int pwdVersion;
+
     @Column(name = "created_at", nullable = false, insertable = false, updatable = false)
     private Instant createdAt;
 
@@ -49,8 +52,13 @@ public class User {
     public String getPasswordHash() { return passwordHash; }
     public String getRole() { return role; }
     public String getStatus() { return status; }
+    public int getPwdVersion() { return pwdVersion; }
     public Instant getCreatedAt() { return createdAt; }
-    public void setPasswordHash(String passwordHash) { this.passwordHash = passwordHash; }
+    /** Replaces the hash and bumps pwdVersion, which invalidates access tokens issued before this change. */
+    public void changePasswordHash(String passwordHash) {
+        this.passwordHash = passwordHash;
+        this.pwdVersion++;
+    }
     public void updateProfile(String fullName, String email) {
         this.fullName = fullName;
         this.email = email;

@@ -35,16 +35,19 @@ public class AuthService {
 
     private final UserRepository users;
     private final RefreshTokenRepository refreshTokens;
+    private final AdminPasswordResetAuditRepository adminPasswordResets;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final long refreshTokenDays;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public AuthService(UserRepository users, RefreshTokenRepository refreshTokens,
+                       AdminPasswordResetAuditRepository adminPasswordResets,
                        PasswordEncoder passwordEncoder, JwtService jwtService,
                        @Value("${app.jwt.refresh-token-days}") long refreshTokenDays) {
         this.users = users;
         this.refreshTokens = refreshTokens;
+        this.adminPasswordResets = adminPasswordResets;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.refreshTokenDays = refreshTokenDays;
@@ -112,7 +115,7 @@ public class AuthService {
                     || !passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Current password is incorrect");
             }
-            user.setPasswordHash(passwordEncoder.encode(newPassword));
+            user.changePasswordHash(passwordEncoder.encode(newPassword));
             refreshTokens.revokeAllByUserId(userId, Instant.now()); // a password change ends every other session
         } else if (request.currentPassword() != null && !request.currentPassword().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a new password to change your password");
@@ -124,8 +127,8 @@ public class AuthService {
     }
 
     @Transactional
-    public UserView updateManagedUser(UUID userId, String fullName, String rawEmail,
-                                      String newPassword) {
+    public UserView updateManagedUser(UUID adminId, UUID userId, String fullName, String rawEmail,
+                                      String newPassword, String adminCurrentPassword, String clientIp) {
         User user = users.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
         String email = rawEmail.trim().toLowerCase();
@@ -134,8 +137,12 @@ public class AuthService {
         }
         if (newPassword != null && !newPassword.isBlank()) {
             requireValidPassword(newPassword);
-            user.setPasswordHash(passwordEncoder.encode(newPassword));
-            refreshTokens.revokeAllByUserId(userId, Instant.now());
+            requireAdminPassword(adminId, adminCurrentPassword);
+            Instant now = Instant.now();
+            user.changePasswordHash(passwordEncoder.encode(newPassword));
+            refreshTokens.revokeAllByUserId(userId, now);
+            adminPasswordResets.save(new AdminPasswordResetAudit(UUID.randomUUID(), adminId, userId, clientIp, now));
+            LOG.info("flow=admin.password-reset result=ok admin={} target={}", adminId, userId);
         }
         user.updateProfile(fullName.trim(), email);
         User saved = users.save(user);
@@ -208,6 +215,16 @@ public class AuthService {
         return new AuthResponse(jwtService.createAccessToken(user), rawRefreshToken,
                 jwtService.accessTokenExpiresAt(),
                 new UserView(user.getId(), user.getFullName(), user.getEmail(), user.getRole()));
+    }
+
+    /** Re-authentication for admin password resets: the admin must prove their own current password. */
+    private void requireAdminPassword(UUID adminId, String adminCurrentPassword) {
+        String adminHash = users.findById(adminId).map(User::getPasswordHash).orElse(null);
+        if (adminCurrentPassword == null || adminHash == null
+                || !passwordEncoder.matches(adminCurrentPassword, adminHash)) {
+            LOG.warn("flow=admin.password-reset result=rejected admin={}", adminId);
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Current password is incorrect");
+        }
     }
 
     private void requireValidPassword(String password) {

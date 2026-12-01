@@ -7,8 +7,10 @@ import org.junit.jupiter.api.Test;
 
 class PasswordPolicyTest {
     @Test
-    void requiresSixCharactersAndEachCharacterClass() {
-        assertTrue(PasswordPolicy.isValid("Ab1!cd"));
+    void requiresEightCharactersAndEachCharacterClass() {
+        assertTrue(PasswordPolicy.isValid("Ab1!cdef"));
+        assertFalse(PasswordPolicy.isValid("Ab1!cde"));
+        assertFalse(PasswordPolicy.isValid("Ab1!cd"));
         assertFalse(PasswordPolicy.isValid("Ab1!c"));
         assertFalse(PasswordPolicy.isValid("ab1!cd"));
         assertFalse(PasswordPolicy.isValid("AB1!CD"));

@@ -1,16 +1,16 @@
 package com.spendwise.expense;
 
+import com.spendwise.common.AppZone;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
-/** Helpers for the six-month trend charts: month buckets are UTC "yyyy-MM" strings. */
+/** Helpers for the six-month trend charts: month buckets are "yyyy-MM" strings in {@link AppZone#APP_ZONE}. */
 public final class MonthlyTrend {
     private MonthlyTrend() {
     }
@@ -21,8 +21,8 @@ public final class MonthlyTrend {
         return IntStream.rangeClosed(0, 5).mapToObj(index -> end.minusMonths(5L - index)).toList();
     }
 
-    public static Instant startUtc(YearMonth month) {
-        return month.atDay(1).atStartOfDay().toInstant(ZoneOffset.UTC);
+    public static Instant startOfMonth(YearMonth month) {
+        return AppZone.startOfMonth(month.atDay(1));
     }
 
     /** Maps "yyyy-MM" buckets to totals. */

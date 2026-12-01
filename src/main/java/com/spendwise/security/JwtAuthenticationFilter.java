@@ -35,14 +35,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String header = request.getHeader("Authorization");
         if (header != null && header.startsWith("Bearer ")) {
             try {
-                Optional<User> user = users.findById(jwtService.userId(header.substring(7)));
-                if (user.isPresent() && "ACTIVE".equals(user.get().getStatus())) {
+                JwtService.AccessClaims claims = jwtService.parse(header.substring(7));
+                Optional<User> user = users.findById(claims.userId());
+                if (user.isPresent() && "ACTIVE".equals(user.get().getStatus())
+                        && user.get().getPwdVersion() == claims.pwdVersion()) {
                     UserPrincipal principal = UserPrincipal.from(user.get());
                     SecurityContextHolder.getContext().setAuthentication(
                             new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities()));
                     MDC.put("user", principal.id().toString());
                 } else {
-                    LOG.warn("auth rejected: account missing or inactive");
+                    LOG.warn("auth rejected: account missing, inactive, or token predates a password change");
                 }
             } catch (JwtException | IllegalArgumentException ex) {
                 LOG.warn("auth rejected: invalid access token ({})", ex.getClass().getSimpleName());

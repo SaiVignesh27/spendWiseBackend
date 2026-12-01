@@ -2,6 +2,7 @@ package com.spendwise.budget;
 
 import com.spendwise.budget.BudgetController.BudgetRequest;
 import com.spendwise.budget.BudgetController.BudgetView;
+import com.spendwise.common.AppZone;
 import com.spendwise.common.FlowLog;
 import com.spendwise.expense.ExpenseRepository;
 import com.spendwise.user.User;
@@ -10,7 +11,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -44,8 +44,8 @@ public class BudgetService {
 
     @Transactional(readOnly = true)
     public List<BudgetView> list(UUID userId, LocalDate month) {
-        Instant from = month.atStartOfDay().toInstant(ZoneOffset.UTC);
-        Instant to = month.plusMonths(1).atStartOfDay().toInstant(ZoneOffset.UTC);
+        Instant from = AppZone.startOfMonth(month);
+        Instant to = AppZone.startOfNextMonth(month);
         Map<UUID, BigDecimal> spending = FlowLog.step(FLOW, "spending-query",
                 () -> budgets.findMonthlySpendingByUserId(userId, month, from, to).stream()
                         .collect(Collectors.toMap(BudgetRepository.BudgetSpending::getBudgetId,
@@ -90,8 +90,8 @@ public class BudgetService {
     @Transactional
     public void evaluateAlerts(UUID userId, LocalDate month) {
         LocalDate budgetMonth = month.withDayOfMonth(1);
-        Instant from = budgetMonth.atStartOfDay().toInstant(ZoneOffset.UTC);
-        Instant to = budgetMonth.plusMonths(1).atStartOfDay().toInstant(ZoneOffset.UTC);
+        Instant from = AppZone.startOfMonth(budgetMonth);
+        Instant to = AppZone.startOfNextMonth(budgetMonth);
         Map<UUID, BigDecimal> spending = FlowLog.step(FLOW, "alerts-spending-query",
                 () -> budgets.findMonthlySpendingByUserId(userId, budgetMonth, from, to).stream()
                         .collect(Collectors.toMap(BudgetRepository.BudgetSpending::getBudgetId,
@@ -106,8 +106,8 @@ public class BudgetService {
             if (!crossed) continue;
             if (raised == null) raised = FlowLog.step(FLOW, "alerts-check", () -> raisedAlertKeys(userId, budgetMonth));
             if (raised.add(alertKey(budget.getId(), threshold))) {
-                alerts.save(new BudgetAlert(UUID.randomUUID(), budget.getUser(), budget, threshold, spent));
-                newAlerts++;
+                // ON CONFLICT: a concurrent writer may have inserted this threshold already; that must not fail the expense.
+                newAlerts += alerts.insertIfAbsent(UUID.randomUUID(), userId, budget.getId(), threshold, spent);
             }
         }
         if (newAlerts > 0) LOG.info("flow=budget.alerts month={} new={}", budgetMonth, newAlerts);
@@ -129,8 +129,8 @@ public class BudgetService {
     }
 
     private BudgetView view(Budget budget) {
-        Instant from = budget.getBudgetMonth().atStartOfDay().toInstant(ZoneOffset.UTC);
-        Instant to = budget.getBudgetMonth().plusMonths(1).atStartOfDay().toInstant(ZoneOffset.UTC);
+        Instant from = AppZone.startOfMonth(budget.getBudgetMonth());
+        Instant to = AppZone.startOfNextMonth(budget.getBudgetMonth());
         return view(budget, spentFor(budget, from, to));
     }
 

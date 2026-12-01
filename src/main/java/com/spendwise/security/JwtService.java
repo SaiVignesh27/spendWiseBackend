@@ -2,6 +2,7 @@ package com.spendwise.security;
 
 import com.spendwise.user.User;
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
@@ -21,6 +22,7 @@ public class JwtService {
     static final String ISSUER = "spendwise-api";
     static final String AUDIENCE = "spendwise-app";
     private static final String TOKEN_TYPE = "access";
+    static final String PWD_VERSION_CLAIM = "pv";
 
     private final SecretKey key;
     private final long accessTokenMinutes;
@@ -38,6 +40,7 @@ public class JwtService {
                 .audience().add(AUDIENCE).and()
                 .subject(user.getId().toString())
                 .claim("typ", TOKEN_TYPE)
+                .claim(PWD_VERSION_CLAIM, user.getPwdVersion())
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusSeconds(accessTokenMinutes * 60)))
                 .signWith(key)
@@ -49,7 +52,7 @@ public class JwtService {
     }
 
     /** Verifies signature, expiry, issuer, audience and token type; throws JwtException otherwise. */
-    public UUID userId(String token) {
+    public AccessClaims parse(String token) {
         Claims claims = Jwts.parser()
                 .verifyWith(key)
                 .requireIssuer(ISSUER)
@@ -58,6 +61,17 @@ public class JwtService {
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();
-        return UUID.fromString(claims.getSubject());
+        if (!(claims.get(PWD_VERSION_CLAIM) instanceof Number pwdVersion)) {
+            throw new JwtException("access token has no password version");
+        }
+        return new AccessClaims(UUID.fromString(claims.getSubject()), pwdVersion.intValue());
+    }
+
+    public UUID userId(String token) {
+        return parse(token).userId();
+    }
+
+    /** The user and the password version a verified access token was issued for. */
+    public record AccessClaims(UUID userId, int pwdVersion) {
     }
 }

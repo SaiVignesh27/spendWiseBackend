@@ -30,6 +30,8 @@ class AuthSecurityTest {
     @Mock
     private RefreshTokenRepository refreshTokens;
     @Mock
+    private AdminPasswordResetAuditRepository adminPasswordResets;
+    @Mock
     private PasswordEncoder passwordEncoder;
     @Mock
     private JwtService jwtService;
@@ -42,7 +44,7 @@ class AuthSecurityTest {
         rotated.revoke(Instant.now());
         when(refreshTokens.findByTokenHash(anyString())).thenReturn(Optional.of(rotated));
 
-        AuthService service = new AuthService(users, refreshTokens, passwordEncoder, jwtService, 30);
+        AuthService service = new AuthService(users, refreshTokens, adminPasswordResets, passwordEncoder, jwtService, 30);
         ResponseStatusException exception = assertThrows(ResponseStatusException.class,
                 () -> service.refresh("copied-token"));
 
@@ -54,7 +56,7 @@ class AuthSecurityTest {
     void unknownEmailStillRunsAPasswordCheckSoTimingDoesNotRevealAccounts() {
         when(users.findByEmailIgnoreCase("nobody@example.com")).thenReturn(Optional.empty());
 
-        AuthService service = new AuthService(users, refreshTokens, passwordEncoder, jwtService, 30);
+        AuthService service = new AuthService(users, refreshTokens, adminPasswordResets, passwordEncoder, jwtService, 30);
         ResponseStatusException exception = assertThrows(ResponseStatusException.class,
                 () -> service.login(new LoginRequest("nobody@example.com", "Some-pass1!")));
 
