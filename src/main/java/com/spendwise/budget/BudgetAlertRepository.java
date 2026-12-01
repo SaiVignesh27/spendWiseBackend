@@ -12,8 +12,9 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface BudgetAlertRepository extends JpaRepository<BudgetAlert, UUID> {
+    /** Every alert the user has not read yet, newest first. Unread alerts are never cut off by a page limit. */
     @EntityGraph(attributePaths = "budget")
-    List<BudgetAlert> findTop50ByUserIdOrderByCreatedAtDesc(UUID userId);
+    List<BudgetAlert> findTop200ByUserIdAndReadAtIsNullOrderByCreatedAtDesc(UUID userId);
     @EntityGraph(attributePaths = "budget")
     Optional<BudgetAlert> findByIdAndUserId(UUID id, UUID userId);
 

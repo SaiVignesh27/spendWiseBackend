@@ -11,17 +11,30 @@ import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class ExpenseCsvExporter {
     private static final String HEADER = "date,item,category,paymentMethod,transactionId,amount,notes\r\n";
 
+    /** Exports above this many rows are refused, so one request cannot run for minutes or produce an unbounded file. */
+    static final long MAX_EXPORT_ROWS = 50_000;
+
     private final ExpenseRepository expenses;
 
     public ExpenseCsvExporter(ExpenseRepository expenses) {
         this.expenses = expenses;
+    }
+
+    /** Called before any response header is written, so the refusal can still be a normal JSON error. */
+    public void ensureWithinLimit(UUID userId) {
+        if (expenses.countByUserId(userId) > MAX_EXPORT_ROWS) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Too many expenses to export at once (limit " + MAX_EXPORT_ROWS + ")");
+        }
     }
 
     /** Writes rows as they are read, so memory does not grow with the user's history. */

@@ -2,6 +2,7 @@ package com.spendwise.budget;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -61,7 +62,7 @@ class BudgetServiceTest {
         LocalDate month = LocalDate.of(2026, 11, 1);
         Budget budget = new Budget(UUID.randomUUID(), user, "Monthly", null, month,
                 new BigDecimal("100.00"), 75);
-        when(budgets.findAllByUserIdAndBudgetMonthOrderByNameAsc(userId, month)).thenReturn(List.of(budget));
+        when(budgets.lockByUserIdAndBudgetMonth(userId, month)).thenReturn(List.of(budget));
         BudgetRepository.BudgetSpending spending = org.mockito.Mockito.mock(BudgetRepository.BudgetSpending.class);
         when(spending.getBudgetId()).thenReturn(budget.getId());
         when(spending.getSpentAmount()).thenReturn(new BigDecimal("80.00"));
@@ -85,7 +86,7 @@ class BudgetServiceTest {
         LocalDate month = LocalDate.of(2026, 11, 1);
         Budget budget = new Budget(UUID.randomUUID(), user, "Monthly", null, month,
                 new BigDecimal("100.00"), 75);
-        when(budgets.findAllByUserIdAndBudgetMonthOrderByNameAsc(userId, month)).thenReturn(List.of(budget));
+        when(budgets.lockByUserIdAndBudgetMonth(userId, month)).thenReturn(List.of(budget));
         BudgetRepository.BudgetSpending spending = org.mockito.Mockito.mock(BudgetRepository.BudgetSpending.class);
         when(spending.getBudgetId()).thenReturn(budget.getId());
         when(spending.getSpentAmount()).thenReturn(new BigDecimal("80.00"));
@@ -107,7 +108,7 @@ class BudgetServiceTest {
         LocalDate month = LocalDate.of(2026, 11, 1);
         Budget budget = new Budget(UUID.randomUUID(), user, "Monthly", null, month,
                 new BigDecimal("100.00"), 75);
-        when(budgets.findAllByUserIdAndBudgetMonthOrderByNameAsc(userId, month)).thenReturn(List.of(budget));
+        when(budgets.lockByUserIdAndBudgetMonth(userId, month)).thenReturn(List.of(budget));
         BudgetRepository.BudgetSpending spending = org.mockito.Mockito.mock(BudgetRepository.BudgetSpending.class);
         when(spending.getBudgetId()).thenReturn(budget.getId());
         when(spending.getSpentAmount()).thenReturn(new BigDecimal("90.00"));
@@ -121,5 +122,48 @@ class BudgetServiceTest {
         new BudgetService(budgets, alerts, expenses, users).evaluateAlerts(userId, month);
 
         verify(alerts, never()).save(any());
+    }
+
+    @Test
+    void anOverspendAlwaysRaisesThe100PercentAlertEvenWhenTheCustomThresholdIsLower() {
+        UUID userId = UUID.randomUUID();
+        User user = new User(userId, "A User", "user@example.test", "hash", "USER", "ACTIVE");
+        LocalDate month = LocalDate.of(2026, 11, 1);
+        Budget budget = new Budget(UUID.randomUUID(), user, "Monthly", null, month,
+                new BigDecimal("100.00"), 80);
+        when(budgets.lockByUserIdAndBudgetMonth(userId, month)).thenReturn(List.of(budget));
+        BudgetRepository.BudgetSpending spending = org.mockito.Mockito.mock(BudgetRepository.BudgetSpending.class);
+        when(spending.getBudgetId()).thenReturn(budget.getId());
+        when(spending.getSpentAmount()).thenReturn(new BigDecimal("120.00"));
+        when(budgets.findMonthlySpendingByUserId(eq(userId), eq(month), any(), any()))
+                .thenReturn(List.of(spending));
+        when(alerts.findAlertKeysByUserIdAndMonth(userId, month)).thenReturn(List.of());
+        when(alerts.insertIfAbsent(any(), eq(userId), eq(budget.getId()), anyInt(), any())).thenReturn(1);
+
+        new BudgetService(budgets, alerts, expenses, users).evaluateAlerts(userId, month);
+
+        verify(alerts).insertIfAbsent(any(), eq(userId), eq(budget.getId()), eq(80), any());
+        verify(alerts).insertIfAbsent(any(), eq(userId), eq(budget.getId()), eq(100), any());
+    }
+
+    @Test
+    void aBudgetWithAThresholdOf100DoesNotRaiseTheSameAlertTwice() {
+        UUID userId = UUID.randomUUID();
+        User user = new User(userId, "A User", "user@example.test", "hash", "USER", "ACTIVE");
+        LocalDate month = LocalDate.of(2026, 11, 1);
+        Budget budget = new Budget(UUID.randomUUID(), user, "Monthly", null, month,
+                new BigDecimal("100.00"), 100);
+        when(budgets.lockByUserIdAndBudgetMonth(userId, month)).thenReturn(List.of(budget));
+        BudgetRepository.BudgetSpending spending = org.mockito.Mockito.mock(BudgetRepository.BudgetSpending.class);
+        when(spending.getBudgetId()).thenReturn(budget.getId());
+        when(spending.getSpentAmount()).thenReturn(new BigDecimal("100.00"));
+        when(budgets.findMonthlySpendingByUserId(eq(userId), eq(month), any(), any()))
+                .thenReturn(List.of(spending));
+        when(alerts.findAlertKeysByUserIdAndMonth(userId, month)).thenReturn(List.of());
+        when(alerts.insertIfAbsent(any(), eq(userId), eq(budget.getId()), eq(100), any())).thenReturn(1);
+
+        new BudgetService(budgets, alerts, expenses, users).evaluateAlerts(userId, month);
+
+        verify(alerts).insertIfAbsent(any(), eq(userId), eq(budget.getId()), eq(100), any());
     }
 }

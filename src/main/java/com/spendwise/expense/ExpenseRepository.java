@@ -71,15 +71,17 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
         """)
     List<Expense> findFiltered(@Param("userId") UUID userId, @Param("from") Instant from,
                                @Param("to") Instant to, @Param("category") String category,
-                               @Param("search") String search);
+                               @Param("search") String search, Pageable pageable);
+
+    long countByUserId(UUID userId);
 
     @Query("select coalesce(sum(e.amount), 0) from Expense e where e.user.id = :userId and e.expenseDateTime >= :from and e.expenseDateTime < :to")
     java.math.BigDecimal sumByUserAndDateRange(@Param("userId") UUID userId,
                                                @Param("from") Instant from, @Param("to") Instant to);
 
-    /** One round trip for a user's monthly totals (replaces one query per month). Months are "yyyy-MM" in UTC. */
+    /** One round trip for a user's monthly totals (replaces one query per month). Months are "yyyy-MM" in Asia/Kolkata, the same zone as AppZone. */
     @Query(value = """
-        select to_char(e.expense_datetime at time zone 'UTC', 'YYYY-MM') as month,
+        select to_char(e.expense_datetime at time zone 'Asia/Kolkata', 'YYYY-MM') as month,
                coalesce(sum(e.amount), 0) as amount
         from expenses e
         where e.user_id = :userId
@@ -94,9 +96,9 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
                                               @Param("paymentMethod") String paymentMethod,
                                               @Param("paymentPlatform") String paymentPlatform);
 
-    /** Platform-wide monthly totals in one round trip. Months are "yyyy-MM" in UTC. */
+    /** Platform-wide monthly totals in one round trip. Months are "yyyy-MM" in Asia/Kolkata, the same zone as AppZone. */
     @Query(value = """
-        select to_char(e.expense_datetime at time zone 'UTC', 'YYYY-MM') as month,
+        select to_char(e.expense_datetime at time zone 'Asia/Kolkata', 'YYYY-MM') as month,
                coalesce(sum(e.amount), 0) as amount
         from expenses e
         where e.expense_datetime >= :from and e.expense_datetime < :to

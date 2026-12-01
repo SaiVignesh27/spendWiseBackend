@@ -114,7 +114,7 @@ class AuthServiceTest {
 
         AuthService service = new AuthService(users, refreshTokens, adminPasswordResets, passwordEncoder, jwtService, 30);
         AuthController.UserView result = service.updateManagedUser(adminId,
-                userId, " New Name ", "New@Example.com", "New-Password1!", "Admin-Current1!", "203.0.113.7");
+                userId, " New Name ", "New@Example.com", "New-Password1!", "Admin-Current1!");
 
         assertEquals("New Name", result.fullName());
         assertEquals("new@example.com", result.email());
@@ -124,7 +124,6 @@ class AuthServiceTest {
         verify(adminPasswordResets).save(audit.capture());
         assertEquals(adminId, audit.getValue().getAdminUserId());
         assertEquals(userId, audit.getValue().getTargetUserId());
-        assertEquals("203.0.113.7", audit.getValue().getClientIp());
         assertNotNull(audit.getValue().getCreatedAt());
     }
 
@@ -142,7 +141,7 @@ class AuthServiceTest {
         AuthService service = new AuthService(users, refreshTokens, adminPasswordResets, passwordEncoder, jwtService, 30);
         ResponseStatusException exception = assertThrows(ResponseStatusException.class, () ->
                 service.updateManagedUser(adminId, userId, "Old Name", "old@example.com",
-                        "New-Password1!", "Wrong-Admin1!", "203.0.113.7"));
+                        "New-Password1!", "Wrong-Admin1!"));
 
         assertEquals(HttpStatus.FORBIDDEN, exception.getStatusCode());
         assertEquals("Current password is incorrect", exception.getReason());
@@ -163,7 +162,7 @@ class AuthServiceTest {
         AuthService service = new AuthService(users, refreshTokens, adminPasswordResets, passwordEncoder, jwtService, 30);
         ResponseStatusException exception = assertThrows(ResponseStatusException.class, () ->
                 service.updateManagedUser(adminId, userId, "Old Name", "old@example.com",
-                        "weak", "Admin-Current1!", "203.0.113.7"));
+                        "weak", "Admin-Current1!"));
 
         assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
         verify(passwordEncoder, never()).matches(any(), any());
@@ -181,7 +180,7 @@ class AuthServiceTest {
         when(users.save(user)).thenReturn(user);
 
         AuthService service = new AuthService(users, refreshTokens, adminPasswordResets, passwordEncoder, jwtService, 30);
-        service.updateManagedUser(adminId, userId, "New Name", "new@example.com", null, null, "203.0.113.7");
+        service.updateManagedUser(adminId, userId, "New Name", "new@example.com", null, null);
 
         assertEquals("existing-hash", user.getPasswordHash());
     }

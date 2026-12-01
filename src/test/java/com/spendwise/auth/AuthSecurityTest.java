@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -37,7 +38,23 @@ class AuthSecurityTest {
     private JwtService jwtService;
 
     @Test
-    void presentingARevokedRefreshTokenEndsEverySessionOfThatUser() {
+    void presentingARevokedRefreshTokenLongAfterRotationEndsEverySessionOfThatUser() {
+        UUID userId = UUID.randomUUID();
+        User user = new User(userId, "User", "user@example.com", "hash", "USER", "ACTIVE");
+        RefreshToken rotated = new RefreshToken(UUID.randomUUID(), user, "hash-1", Instant.now().plusSeconds(3600));
+        rotated.revoke(Instant.now().minusSeconds(3600));
+        when(refreshTokens.findByTokenHash(anyString())).thenReturn(Optional.of(rotated));
+
+        AuthService service = new AuthService(users, refreshTokens, adminPasswordResets, passwordEncoder, jwtService, 30);
+        ResponseStatusException exception = assertThrows(ResponseStatusException.class,
+                () -> service.refresh("copied-token"));
+
+        assertEquals(HttpStatus.UNAUTHORIZED, exception.getStatusCode());
+        verify(refreshTokens).revokeAllByUserId(eq(userId), any(Instant.class));
+    }
+
+    @Test
+    void aRefreshRacedByAnotherTabJustAfterRotationIsRejectedWithoutEndingSessions() {
         UUID userId = UUID.randomUUID();
         User user = new User(userId, "User", "user@example.com", "hash", "USER", "ACTIVE");
         RefreshToken rotated = new RefreshToken(UUID.randomUUID(), user, "hash-1", Instant.now().plusSeconds(3600));
@@ -49,7 +66,7 @@ class AuthSecurityTest {
                 () -> service.refresh("copied-token"));
 
         assertEquals(HttpStatus.UNAUTHORIZED, exception.getStatusCode());
-        verify(refreshTokens).revokeAllByUserId(eq(userId), any(Instant.class));
+        verify(refreshTokens, never()).revokeAllByUserId(any(), any());
     }
 
     @Test

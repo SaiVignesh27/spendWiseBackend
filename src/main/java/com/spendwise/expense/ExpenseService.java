@@ -24,7 +24,8 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class ExpenseService {
     private static final Logger LOG = LoggerFactory.getLogger(ExpenseService.class);
-    static final int MAX_UNRANGED_ROWS = 1000;
+    /** Upper bound on rows returned by one list call, with or without a date range (newest rows win). */
+    static final int MAX_LIST_ROWS = 1000;
     static final int MAX_SEARCH_LENGTH = 100;
     private static final Set<String> UPI_APPS = Set.of("GOOGLE_PAY", "PHONEPE", "PAYTM", "BHIM", "AMAZON_PAY", "OTHER");
 
@@ -42,19 +43,20 @@ public class ExpenseService {
     public List<ExpenseView> list(UUID userId, Instant from, Instant to, String category, String q) {
         String search = likePattern(normalizeSearch(q));
         List<Expense> results;
-        if (from != null && to != null) {
-            if (!from.isBefore(to)) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "'from' must be before 'to'");
-            }
-            results = FlowLog.step("expense.list", "query", () -> expenses.findFiltered(userId, from, to, normalize(category), search));
-        } else if (from == null && to == null) {
-            // Without a range, return only the newest MAX_UNRANGED_ROWS expenses (older history needs a date range).
+        PageRequest page = PageRequest.of(0, MAX_LIST_ROWS);
+        if (from != null && to != null && !from.isBefore(to)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "'from' must be before 'to'");
+        }
+        if (from == null && to == null) {
+            // Without a range, return only the newest rows (older history needs a date range).
             results = FlowLog.step("expense.list", "query", () -> expenses.findRecentFiltered(
-                    userId, normalize(category), search, PageRequest.of(0, MAX_UNRANGED_ROWS)));
+                    userId, normalize(category), search, page));
         } else {
             Instant start = from == null ? Instant.EPOCH : from;
             Instant end = to == null ? Instant.parse("9999-12-31T23:59:59Z") : to;
-            results = FlowLog.step("expense.list", "query", () -> expenses.findFiltered(userId, start, end, normalize(category), search));
+            // Newest first, capped at MAX_LIST_ROWS: a wide range returns its newest rows; narrow the range for the rest.
+            results = FlowLog.step("expense.list", "query", () -> expenses.findFiltered(
+                    userId, start, end, normalize(category), search, page));
         }
         LOG.info("flow=expense.list rows={}", results.size());
         return results.stream().map(ExpenseView::from).toList();

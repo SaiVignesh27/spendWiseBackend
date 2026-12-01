@@ -3,15 +3,25 @@ package com.spendwise.budget;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface BudgetRepository extends JpaRepository<Budget, UUID> {
     List<Budget> findAllByUserIdAndBudgetMonthOrderByNameAsc(UUID userId, LocalDate budgetMonth);
+
+    /**
+     * Same rows, locked for the rest of the transaction. Alert evaluation takes this lock before summing spend,
+     * so concurrent expense writes for one user and month run one after another and each sees the other's total.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select b from Budget b where b.user.id = :userId and b.budgetMonth = :month order by b.id")
+    List<Budget> lockByUserIdAndBudgetMonth(@Param("userId") UUID userId, @Param("month") LocalDate month);
     Optional<Budget> findByIdAndUserId(UUID id, UUID userId);
 
     @Query("""

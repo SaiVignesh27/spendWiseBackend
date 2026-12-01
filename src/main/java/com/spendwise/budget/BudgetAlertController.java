@@ -22,9 +22,10 @@ public class BudgetAlertController {
         this.alerts = alerts;
     }
 
+    /** Unread alerts (up to 200), newest first. An alert stays here until the user marks it read. */
     @GetMapping
     List<BudgetAlertView> list(@AuthenticationPrincipal UserPrincipal principal) {
-        return alerts.findTop50ByUserIdOrderByCreatedAtDesc(principal.id())
+        return alerts.findTop200ByUserIdAndReadAtIsNullOrderByCreatedAtDesc(principal.id())
                 .stream()
                 .map(BudgetAlertView::from)
                 .toList();

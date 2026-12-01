@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Optional;
@@ -32,6 +33,8 @@ public class AuthService {
     private static final String LOGIN = "auth.login";
     private static final String SIGNUP = "auth.signup";
     private static final String REFRESH = "auth.refresh";
+    /** Window after a rotation in which a reused refresh token is treated as a race, not as theft. */
+    static final Duration REUSE_GRACE = Duration.ofSeconds(30);
 
     private final UserRepository users;
     private final RefreshTokenRepository refreshTokens;
@@ -128,7 +131,7 @@ public class AuthService {
 
     @Transactional
     public UserView updateManagedUser(UUID adminId, UUID userId, String fullName, String rawEmail,
-                                      String newPassword, String adminCurrentPassword, String clientIp) {
+                                      String newPassword, String adminCurrentPassword) {
         User user = users.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
         String email = rawEmail.trim().toLowerCase();
@@ -141,7 +144,7 @@ public class AuthService {
             Instant now = Instant.now();
             user.changePasswordHash(passwordEncoder.encode(newPassword));
             refreshTokens.revokeAllByUserId(userId, now);
-            adminPasswordResets.save(new AdminPasswordResetAudit(UUID.randomUUID(), adminId, userId, clientIp, now));
+            adminPasswordResets.save(new AdminPasswordResetAudit(UUID.randomUUID(), adminId, userId, now));
             LOG.info("flow=admin.password-reset result=ok admin={} target={}", adminId, userId);
         }
         user.updateProfile(fullName.trim(), email);
@@ -177,10 +180,17 @@ public class AuthService {
         // Pessimistic lock: two concurrent refreshes with the same token cannot both succeed.
         RefreshToken token = FlowLog.step(REFRESH, "load-token",
                 () -> refreshTokens.findByTokenHash(hash(rawToken))).orElseThrow(this::invalidRefreshToken);
+        Instant now = Instant.now();
         if (token.getRevokedAt() != null) {
-            refreshTokens.revokeAllByUserId(token.getUser().getId(), Instant.now());
-            LOG.warn("flow={} result=reuse-detected user={} action=all-sessions-revoked",
-                    REFRESH, token.getUser().getId());
+            // A token rotated moments ago is almost always a benign race (two tabs, a retried request):
+            // reject it, but keep the sessions. Only a reuse after the grace period revokes everything.
+            if (token.getRevokedAt().isBefore(now.minus(REUSE_GRACE))) {
+                refreshTokens.revokeAllByUserId(token.getUser().getId(), now);
+                LOG.warn("flow={} result=reuse-detected user={} action=all-sessions-revoked",
+                        REFRESH, token.getUser().getId());
+            } else {
+                LOG.info("flow={} result=concurrent-refresh-rejected user={}", REFRESH, token.getUser().getId());
+            }
             throw invalidRefreshToken();
         }
         if (!token.getExpiresAt().isAfter(Instant.now())) {

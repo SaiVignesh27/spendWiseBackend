@@ -23,6 +23,7 @@ public class ReportController {
     @GetMapping(value = "/expenses.csv", produces = "text/csv")
     void exportExpenses(@AuthenticationPrincipal UserPrincipal principal, HttpServletResponse response)
             throws IOException {
+        csvExporter.ensureWithinLimit(principal.id());
         response.setHeader(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"spendwise-expenses.csv\"");
         response.setContentType(new MediaType("text", "csv", StandardCharsets.UTF_8).toString());
         csvExporter.write(principal.id(), response.getOutputStream());

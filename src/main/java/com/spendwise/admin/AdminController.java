@@ -24,7 +24,6 @@ import java.util.Map;
 import java.util.UUID;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -166,26 +165,31 @@ public class AdminController {
         return PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "createdAt"));
     }
 
+    // Every write below invalidates the dashboard cache AFTER its service call returns. The service
+    // transactions commit on return, so a reload after this point sees the new data.
     @PostMapping("/users")
     @ResponseStatus(HttpStatus.CREATED)
     com.spendwise.auth.AuthController.UserView createUser(@Valid @RequestBody CreateUserRequest request) {
+        com.spendwise.auth.AuthController.UserView created =
+                authService.createUser(request.fullName(), request.email(), request.password());
         dashboardCache.invalidate();
-        return authService.createUser(request.fullName(), request.email(), request.password());
+        return created;
     }
 
     @PutMapping("/users/{userId}")
     com.spendwise.auth.AuthController.UserView updateUser(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable UUID userId,
-            @Valid @RequestBody UpdateUserRequest request,
-            HttpServletRequest httpRequest) {
+            @Valid @RequestBody UpdateUserRequest request) {
         User user = requireManagedUser(principal, userId);
         if (!"USER".equals(user.getRole())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Administrators can only edit regular user accounts");
         }
-        return authService.updateManagedUser(principal.id(), userId, request.fullName(), request.email(),
-                request.newPassword(), request.adminCurrentPassword(), httpRequest.getRemoteAddr());
+        com.spendwise.auth.AuthController.UserView updated = authService.updateManagedUser(principal.id(), userId,
+                request.fullName(), request.email(), request.newPassword(), request.adminCurrentPassword());
+        dashboardCache.invalidate();
+        return updated;
     }
 
     @PutMapping("/users/{userId}/status")
@@ -198,7 +202,9 @@ public class AdminController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Administrators can only change regular user account status");
         }
-        return authService.updateManagedUserStatus(userId, request.status());
+        com.spendwise.auth.AuthController.UserView updated = authService.updateManagedUserStatus(userId, request.status());
+        dashboardCache.invalidate();
+        return updated;
     }
 
     @GetMapping("/users/{userId}/expenses")

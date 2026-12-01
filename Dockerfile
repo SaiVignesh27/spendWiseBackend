@@ -4,7 +4,8 @@ WORKDIR /workspace
 COPY pom.xml .
 RUN mvn -B -q dependency:go-offline
 COPY src ./src
-RUN mvn -B -q -DskipTests package
+# Tests run here on purpose: an image is only built from code whose tests pass.
+RUN mvn -B -q package
 
 FROM eclipse-temurin:21-jre
 WORKDIR /app

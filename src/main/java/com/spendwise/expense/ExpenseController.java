@@ -1,5 +1,6 @@
 package com.spendwise.expense;
 
+import com.spendwise.admin.AdminDashboardCache;
 import com.spendwise.security.UserPrincipal;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Digits;
@@ -29,9 +30,11 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/v1/users/me/expenses")
 public class ExpenseController {
     private final ExpenseService expenseService;
+    private final AdminDashboardCache dashboardCache;
 
-    public ExpenseController(ExpenseService expenseService) {
+    public ExpenseController(ExpenseService expenseService, AdminDashboardCache dashboardCache) {
         this.expenseService = expenseService;
+        this.dashboardCache = dashboardCache;
     }
 
     @GetMapping
@@ -48,14 +51,18 @@ public class ExpenseController {
     @ResponseStatus(HttpStatus.CREATED)
     ExpenseView create(@AuthenticationPrincipal UserPrincipal principal, @Valid @RequestBody ExpenseRequest request) {
         requireRegularUser(principal);
-        return expenseService.create(principal.id(), request);
+        ExpenseView created = expenseService.create(principal.id(), request);
+        dashboardCache.invalidate();
+        return created;
     }
 
     @PutMapping("/{id}")
     ExpenseView update(@AuthenticationPrincipal UserPrincipal principal, @PathVariable UUID id,
                        @Valid @RequestBody ExpenseRequest request) {
         requireRegularUser(principal);
-        return expenseService.update(principal.id(), id, request);
+        ExpenseView updated = expenseService.update(principal.id(), id, request);
+        dashboardCache.invalidate();
+        return updated;
     }
 
     @DeleteMapping("/{id}")
@@ -63,6 +70,7 @@ public class ExpenseController {
     void delete(@AuthenticationPrincipal UserPrincipal principal, @PathVariable UUID id) {
         requireRegularUser(principal);
         expenseService.delete(principal.id(), id);
+        dashboardCache.invalidate();
     }
 
     private void requireRegularUser(UserPrincipal principal) {

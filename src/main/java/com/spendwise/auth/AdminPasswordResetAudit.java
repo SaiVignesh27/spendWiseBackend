@@ -19,25 +19,20 @@ public class AdminPasswordResetAudit {
     @Column(name = "target_user_id", nullable = false)
     private UUID targetUserId;
 
-    @Column(name = "client_ip", length = 45)
-    private String clientIp;
-
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
     protected AdminPasswordResetAudit() {
     }
 
-    public AdminPasswordResetAudit(UUID id, UUID adminUserId, UUID targetUserId, String clientIp, Instant createdAt) {
+    public AdminPasswordResetAudit(UUID id, UUID adminUserId, UUID targetUserId, Instant createdAt) {
         this.id = id;
         this.adminUserId = adminUserId;
         this.targetUserId = targetUserId;
-        this.clientIp = clientIp;
         this.createdAt = createdAt;
     }
 
     public UUID getAdminUserId() { return adminUserId; }
     public UUID getTargetUserId() { return targetUserId; }
-    public String getClientIp() { return clientIp; }
     public Instant getCreatedAt() { return createdAt; }
 }

@@ -1,5 +1,6 @@
 package com.spendwise.auth;
 
+import com.spendwise.admin.AdminDashboardCache;
 import com.spendwise.security.UserPrincipal;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
@@ -22,9 +23,11 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/v1/auth")
 public class AuthController {
     private final AuthService authService;
+    private final AdminDashboardCache dashboardCache;
 
-    public AuthController(AuthService authService) {
+    public AuthController(AuthService authService, AdminDashboardCache dashboardCache) {
         this.authService = authService;
+        this.dashboardCache = dashboardCache;
     }
 
     @PostMapping("/login")
@@ -35,7 +38,9 @@ public class AuthController {
     @PostMapping("/signup")
     @ResponseStatus(HttpStatus.CREATED)
     AuthResponse signUp(@Valid @RequestBody SignUpRequest request) {
-        return authService.signUp(request.fullName(), request.email(), request.password());
+        AuthResponse created = authService.signUp(request.fullName(), request.email(), request.password());
+        dashboardCache.invalidate();
+        return created;
     }
 
     @PostMapping("/refresh")
@@ -59,7 +64,9 @@ public class AuthController {
     @PutMapping("/me")
     UserView updateProfile(@AuthenticationPrincipal UserPrincipal principal,
                            @Valid @RequestBody ProfileUpdateRequest request) {
-        return authService.updateProfile(principal.id(), request);
+        UserView updated = authService.updateProfile(principal.id(), request);
+        dashboardCache.invalidate();
+        return updated;
     }
 
     public record LoginRequest(@NotBlank @Email @Size(max = 255) String email,

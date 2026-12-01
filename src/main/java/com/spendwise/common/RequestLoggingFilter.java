@@ -33,9 +33,9 @@ public class RequestLoggingFilter extends OncePerRequestFilter {
         try {
             chain.doFilter(request, response);
         } finally {
-            String query = request.getQueryString();
-            LOG.info("http method={} path={}{} status={} ms={}", request.getMethod(), request.getRequestURI(),
-                    query == null ? "" : "?" + query, response.getStatus(), FlowLog.elapsedMs(started));
+            // Path only: query strings can carry personal search text (e.g. expense names in ?q=).
+            LOG.info("http method={} path={} status={} ms={}", request.getMethod(), request.getRequestURI(),
+                    response.getStatus(), FlowLog.elapsedMs(started));
             MDC.clear();
         }
     }

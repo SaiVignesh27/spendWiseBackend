@@ -1,5 +1,6 @@
 package com.spendwise.budget;
 
+import com.spendwise.admin.AdminDashboardCache;
 import com.spendwise.common.AppZone;
 import com.spendwise.security.UserPrincipal;
 import jakarta.validation.Valid;
@@ -33,9 +34,11 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/v1/users/me/budgets")
 public class BudgetController {
     private final BudgetService budgetService;
+    private final AdminDashboardCache dashboardCache;
 
-    public BudgetController(BudgetService budgetService) {
+    public BudgetController(BudgetService budgetService, AdminDashboardCache dashboardCache) {
         this.budgetService = budgetService;
+        this.dashboardCache = dashboardCache;
     }
 
     @GetMapping
@@ -49,14 +52,18 @@ public class BudgetController {
     @ResponseStatus(HttpStatus.CREATED)
     BudgetView create(@AuthenticationPrincipal UserPrincipal principal, @Valid @RequestBody BudgetRequest request) {
         requireRegularUser(principal);
-        return budgetService.create(principal.id(), request);
+        BudgetView created = budgetService.create(principal.id(), request);
+        dashboardCache.invalidate();
+        return created;
     }
 
     @PutMapping("/{id}")
     BudgetView update(@AuthenticationPrincipal UserPrincipal principal, @PathVariable UUID id,
                       @Valid @RequestBody BudgetRequest request) {
         requireRegularUser(principal);
-        return budgetService.update(principal.id(), id, request);
+        BudgetView updated = budgetService.update(principal.id(), id, request);
+        dashboardCache.invalidate();
+        return updated;
     }
 
     @DeleteMapping("/{id}")
@@ -64,6 +71,7 @@ public class BudgetController {
     void delete(@AuthenticationPrincipal UserPrincipal principal, @PathVariable UUID id) {
         requireRegularUser(principal);
         budgetService.delete(principal.id(), id);
+        dashboardCache.invalidate();
     }
 
     private void requireRegularUser(UserPrincipal principal) {

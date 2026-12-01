@@ -12,6 +12,7 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -87,9 +88,18 @@ public class BudgetService {
         LOG.info("flow=budget.delete result=ok budget={}", id);
     }
 
+    /**
+     * Raises an alert for every budget at its own threshold and at 100%, whenever spend has crossed it.
+     * Runs inside the caller's transaction, after the expense write, so it sees that write.
+     */
     @Transactional
     public void evaluateAlerts(UUID userId, LocalDate month) {
         LocalDate budgetMonth = month.withDayOfMonth(1);
+        // Lock first: concurrent evaluations for this user and month queue up here, so the spend read below
+        // includes every expense committed before this one. Without the lock two writes could each miss the crossing.
+        List<Budget> monthBudgets = FlowLog.step(FLOW, "alerts-lock",
+                () -> budgets.lockByUserIdAndBudgetMonth(userId, budgetMonth));
+        if (monthBudgets.isEmpty()) return;
         Instant from = AppZone.startOfMonth(budgetMonth);
         Instant to = AppZone.startOfNextMonth(budgetMonth);
         Map<UUID, BigDecimal> spending = FlowLog.step(FLOW, "alerts-spending-query",
@@ -98,19 +108,26 @@ public class BudgetService {
                                 BudgetRepository.BudgetSpending::getSpentAmount)));
         Set<String> raised = null; // loaded once, and only if some threshold is actually crossed
         int newAlerts = 0;
-        for (Budget budget : budgets.findAllByUserIdAndBudgetMonthOrderByNameAsc(userId, budgetMonth)) {
+        for (Budget budget : monthBudgets) {
             BigDecimal spent = spending.getOrDefault(budget.getId(), BigDecimal.ZERO);
-            int threshold = budget.getAlertPercentage();
-            boolean crossed = spent.multiply(BigDecimal.valueOf(100))
-                    .compareTo(budget.getAmount().multiply(BigDecimal.valueOf(threshold))) >= 0;
-            if (!crossed) continue;
-            if (raised == null) raised = FlowLog.step(FLOW, "alerts-check", () -> raisedAlertKeys(userId, budgetMonth));
-            if (raised.add(alertKey(budget.getId(), threshold))) {
-                // ON CONFLICT: a concurrent writer may have inserted this threshold already; that must not fail the expense.
-                newAlerts += alerts.insertIfAbsent(UUID.randomUUID(), userId, budget.getId(), threshold, spent);
+            for (int threshold : alertThresholds(budget)) {
+                boolean crossed = spent.multiply(BigDecimal.valueOf(100))
+                        .compareTo(budget.getAmount().multiply(BigDecimal.valueOf(threshold))) >= 0;
+                if (!crossed) continue;
+                if (raised == null) raised = FlowLog.step(FLOW, "alerts-check", () -> raisedAlertKeys(userId, budgetMonth));
+                if (raised.add(alertKey(budget.getId(), threshold))) {
+                    // ON CONFLICT: a concurrent writer may have inserted this threshold already; that must not fail the expense.
+                    newAlerts += alerts.insertIfAbsent(UUID.randomUUID(), userId, budget.getId(), threshold, spent);
+                }
             }
         }
         if (newAlerts > 0) LOG.info("flow=budget.alerts month={} new={}", budgetMonth, newAlerts);
+    }
+
+    /** The budget's own threshold, plus 100% so an overspend is always reported. */
+    static Set<Integer> alertThresholds(Budget budget) {
+        // A set, not Set.of: when the budget's own threshold is already 100, Set.of would throw on the duplicate.
+        return new LinkedHashSet<>(List.of(budget.getAlertPercentage(), 100));
     }
 
     private Set<String> raisedAlertKeys(UUID userId, LocalDate budgetMonth) {
