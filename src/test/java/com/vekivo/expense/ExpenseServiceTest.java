@@ -146,4 +146,24 @@ class ExpenseServiceTest {
         assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
         verify(expenses, never()).findRecentFiltered(any(), any(), any(), any());
     }
+
+    @Test
+    void storesTheCanonicalCategoryOnCreateAndFiltersByIt() {
+        UUID userId = UUID.randomUUID();
+        when(users.getReferenceById(userId)).thenReturn(
+                new User(userId, "A User", "user@example.test", "hash", "USER", "ACTIVE"));
+        when(expenses.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(expenses.findRecentFiltered(any(), any(), any(), any())).thenReturn(List.of());
+        ExpenseService service = new ExpenseService(expenses, users, budgets);
+
+        service.create(userId, new ExpenseRequest("Lunch", new BigDecimal("10.00"), " dining ", "CASH",
+                null, null, Instant.parse("2026-11-24T05:00:00Z"), null));
+        service.list(userId, null, null, "Healthcare", null);
+
+        org.mockito.ArgumentCaptor<Expense> captor = org.mockito.ArgumentCaptor.forClass(Expense.class);
+        verify(expenses).save(captor.capture());
+        assertEquals("Food", captor.getValue().getCategory());
+        verify(expenses).findRecentFiltered(org.mockito.ArgumentMatchers.eq(userId),
+                org.mockito.ArgumentMatchers.eq("Health"), any(), any());
+    }
 }

@@ -166,4 +166,19 @@ class BudgetServiceTest {
 
         verify(alerts).insertIfAbsent(any(), eq(userId), eq(budget.getId()), eq(100), any());
     }
+
+    @Test
+    void storesTheCanonicalCategoryOnCreate() {
+        UUID userId = UUID.randomUUID();
+        when(users.getReferenceById(userId)).thenReturn(
+                new User(userId, "A User", "user@example.test", "hash", "USER", "ACTIVE"));
+        when(budgets.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(expenses.sumByUserAndCategoryAndDateRange(any(), any(), any(), any())).thenReturn(BigDecimal.ZERO);
+        BudgetService service = new BudgetService(budgets, alerts, expenses, users);
+
+        BudgetController.BudgetView view = service.create(userId, new BudgetController.BudgetRequest(
+                "Power", " Utilities ", LocalDate.of(2026, 11, 15), new BigDecimal("50.00"), null));
+
+        assertEquals("Bills", view.category());
+    }
 }

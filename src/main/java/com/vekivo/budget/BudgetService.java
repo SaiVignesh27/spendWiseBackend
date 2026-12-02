@@ -1,5 +1,6 @@
 package com.vekivo.budget;
 
+import com.vekivo.expense.CategoryNormalizer;
 import com.vekivo.budget.BudgetController.BudgetRequest;
 import com.vekivo.budget.BudgetController.BudgetView;
 import com.vekivo.common.AppZone;
@@ -167,6 +168,6 @@ public class BudgetService {
     }
 
     private String clean(String value) {
-        return value == null || value.isBlank() ? null : value.trim();
+        return value == null || value.isBlank() ? null : CategoryNormalizer.normalize(value);
     }
 }

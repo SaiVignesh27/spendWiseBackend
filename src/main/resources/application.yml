@@ -7,7 +7,8 @@ spring:
     password: ${PGPASSWORD}
     hikari:
       # Neon scales to zero and drops idle connections; recycle them before it does.
-      minimum-idle: 2
+      # Opening a connection costs several round trips to Neon; keep enough warm for parallel reads.
+      minimum-idle: 5
       max-lifetime: 240000
       idle-timeout: 120000
   jpa:

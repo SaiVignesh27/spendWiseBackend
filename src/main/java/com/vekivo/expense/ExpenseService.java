@@ -68,7 +68,7 @@ public class ExpenseService {
         String platform = paymentPlatform(method, request.paymentPlatform());
         User user = users.getReferenceById(userId);
         Expense expense = new Expense(UUID.randomUUID(), user, request.item().trim(), request.amount(),
-                request.category().trim(), method, platform,
+                CategoryNormalizer.normalize(request.category()), method, platform,
                 blankToNull(request.transactionId()), request.expenseDateTime(), blankToNull(request.notes()));
         Expense saved = FlowLog.step("expense.create", "save", () -> expenses.save(expense));
         FlowLog.run("expense.create", "evaluate-budgets",
@@ -83,7 +83,7 @@ public class ExpenseService {
         LocalDate oldMonth = budgetMonth(expense.getExpenseDateTime());
         String method = paymentMethod(request.paymentMethod());
         String platform = paymentPlatform(method, request.paymentPlatform());
-        expense.update(request.item().trim(), request.amount(), request.category().trim(),
+        expense.update(request.item().trim(), request.amount(), CategoryNormalizer.normalize(request.category()),
                 method, platform, blankToNull(request.transactionId()),
                 request.expenseDateTime(), blankToNull(request.notes()));
         FlowLog.run("expense.update", "evaluate-budgets", () -> {
@@ -110,7 +110,7 @@ public class ExpenseService {
     }
 
     private String normalize(String category) {
-        return category == null || category.isBlank() ? null : category.trim();
+        return category == null || category.isBlank() ? null : CategoryNormalizer.normalize(category);
     }
 
     /** Trimmed search text, or null when blank. Longer than MAX_SEARCH_LENGTH is a 400. */

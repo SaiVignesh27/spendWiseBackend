@@ -44,21 +44,26 @@ public class DashboardController {
         LocalDate month = AppZone.currentMonth();
         Instant from = AppZone.startOfMonth(month);
         Instant to = AppZone.startOfNextMonth(month);
-        BigDecimal spent = FlowLog.step(DASHBOARD, "spent", () -> expenses.sumByUserAndDateRange(principal.id(), from, to));
-        BigDecimal salary = FlowLog.step(DASHBOARD, "salary", () -> salaries
+        // The four reads are independent; run them together so the request pays one database round trip.
+        var spentF = FlowLog.async(DASHBOARD, "spent", () -> expenses.sumByUserAndDateRange(principal.id(), from, to));
+        var salaryF = FlowLog.async(DASHBOARD, "salary", () -> salaries
                 .findFirstByUserIdAndEffectiveFromLessThanEqualOrderByEffectiveFromDesc(
                         principal.id(), AppZone.today())
                 .map(SalaryRecord::getTakeHomeSalary).orElse(BigDecimal.ZERO));
-        List<Budget> monthlyBudgets = FlowLog.step(DASHBOARD, "budgets",
+        var budgetsF = FlowLog.async(DASHBOARD, "budgets",
                 () -> budgets.findAllByUserIdAndBudgetMonthOrderByNameAsc(principal.id(), month));
+        var recentF = FlowLog.async(DASHBOARD, "recent", () -> expenses
+                .findTop10ByUserIdOrderByExpenseDateTimeDesc(principal.id()).stream().map(ExpenseView::from).toList());
+        BigDecimal spent = FlowLog.await(spentF);
+        BigDecimal salary = FlowLog.await(salaryF);
+        List<Budget> monthlyBudgets = FlowLog.await(budgetsF);
         BigDecimal budget = monthlyBudgets.stream()
                 .filter(item -> item.getCategory() == null)
                 .map(Budget::getAmount)
                 .findFirst()
                 .orElseGet(() -> monthlyBudgets.stream().map(Budget::getAmount)
                         .reduce(BigDecimal.ZERO, BigDecimal::add));
-        List<ExpenseView> recent = FlowLog.step(DASHBOARD, "recent", () -> expenses
-                .findTop10ByUserIdOrderByExpenseDateTimeDesc(principal.id()).stream().map(ExpenseView::from).toList());
+        List<ExpenseView> recent = FlowLog.await(recentF);
         return new DashboardSummary(month, salary, spent, salary.subtract(spent), budget, recent);
     }
 
@@ -69,19 +74,21 @@ public class DashboardController {
         PaymentFilter filter = PaymentFilter.from(paymentMethod, paymentPlatform);
         LocalDate current = AppZone.currentMonth();
         List<YearMonth> months = MonthlyTrend.lastSixMonths(current);
-        Map<String, BigDecimal> totals = FlowLog.step(ANALYTICS, "monthly-trend", () -> MonthlyTrend.totalsByMonth(
+        Instant start = AppZone.startOfMonth(current);
+        Instant end = AppZone.startOfNextMonth(current);
+        var totalsF = FlowLog.async(ANALYTICS, "monthly-trend", () -> MonthlyTrend.totalsByMonth(
                 expenses.sumMonthlyByUserFiltered(principal.id(), MonthlyTrend.startOfMonth(months.getFirst()),
                         MonthlyTrend.startOfMonth(months.getLast().plusMonths(1)),
                         filter.paymentMethod(), filter.paymentPlatform())));
-        List<MonthlyTotal> monthly = months.stream()
-                .map(month -> new MonthlyTotal(month.toString(), totals.getOrDefault(month.toString(), BigDecimal.ZERO)))
-                .toList();
-        Instant start = AppZone.startOfMonth(current);
-        Instant end = AppZone.startOfNextMonth(current);
-        List<CategoryTotal> categories = FlowLog.step(ANALYTICS, "categories", () -> expenses
+        var categoriesF = FlowLog.async(ANALYTICS, "categories", () -> expenses
                 .sumByUserAndCategoryAndDateRangeFiltered(
                         principal.id(), start, end, filter.paymentMethod(), filter.paymentPlatform()).stream()
                 .map(total -> new CategoryTotal(total.getCategory(), total.getAmount())).toList());
+        Map<String, BigDecimal> totals = FlowLog.await(totalsF);
+        List<MonthlyTotal> monthly = months.stream()
+                .map(month -> new MonthlyTotal(month.toString(), totals.getOrDefault(month.toString(), BigDecimal.ZERO)))
+                .toList();
+        List<CategoryTotal> categories = FlowLog.await(categoriesF);
         return new AnalyticsSummary(monthly, categories);
     }
 

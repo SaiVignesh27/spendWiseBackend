@@ -3,6 +3,8 @@ package com.vekivo.security;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.vekivo.user.User;
@@ -13,6 +15,7 @@ import io.jsonwebtoken.security.Keys;
 import java.util.Date;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import javax.crypto.SecretKey;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -27,7 +30,8 @@ class JwtAuthenticationFilterTest {
 
     private final JwtService jwtService = new JwtService(KEY, 15);
     private final UserRepository users = mock(UserRepository.class);
-    private final JwtAuthenticationFilter filter = new JwtAuthenticationFilter(jwtService, users);
+    private final AtomicLong clock = new AtomicLong();
+    private final JwtAuthenticationFilter filter = new JwtAuthenticationFilter(jwtService, users, clock::get);
 
     @AfterEach
     void clearContext() {
@@ -66,6 +70,26 @@ class JwtAuthenticationFilterTest {
         when(users.findById(user.getId())).thenReturn(Optional.of(user));
 
         assertNull(authenticatedUserId(token));
+    }
+
+    @Test
+    void reusesTheLoadedUserWithinTheTtlThenSeesDeactivation() {
+        User user = activeUser();
+        String token = jwtService.createAccessToken(user);
+        when(users.findById(user.getId())).thenReturn(Optional.of(user));
+
+        assertEquals(user.getId(), authenticatedUserId(token));
+        User deactivated = new User(user.getId(), "A User", "user@example.test", "hash", "USER", "INACTIVE");
+        when(users.findById(user.getId())).thenReturn(Optional.of(deactivated));
+        clock.set(JwtAuthenticationFilter.USER_CACHE_NANOS - 1);
+        SecurityContextHolder.clearContext();
+        assertEquals(user.getId(), authenticatedUserId(token)); // still cached
+        verify(users, times(1)).findById(user.getId());
+
+        clock.set(JwtAuthenticationFilter.USER_CACHE_NANOS);
+        SecurityContextHolder.clearContext();
+        assertNull(authenticatedUserId(token)); // reloaded: deactivation now applies
+        verify(users, times(2)).findById(user.getId());
     }
 
     private UUID authenticatedUserId(String token) {

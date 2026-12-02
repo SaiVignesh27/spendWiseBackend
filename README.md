@@ -77,6 +77,8 @@ Failed logins are logged as `result=rejected` without the email, and refresh-tok
 ## Endpoints
 
 - `POST /api/v1/auth/signup` (public), `POST /api/v1/auth/login`, `/refresh`, `/logout`; authenticated `GET|PUT /api/v1/auth/me` for account details/password (self-service password changes verify the current password)
+Expense and budget categories are normalized to Food, Health, Bills, Housing, Transport, Shopping, Entertainment, Education, Travel and Other (Dining, Healthcare and Utilities are folded into Food, Health and Bills).
+
 - `GET|POST /api/v1/users/me/expenses`; `PUT|DELETE /api/v1/users/me/expenses/{id}`. A GET without `from`/`to` returns only the newest 1000 expenses (optionally filtered by `category`; `q` is a case-insensitive text search over item, category and payment platform, trimmed, at most 100 characters); pass a date range to reach older history.
 - `GET|POST /api/v1/users/me/budgets`; `PUT|DELETE /api/v1/users/me/budgets/{id}`
 - `GET /api/v1/users/me/budgets/alerts`; `PUT /api/v1/users/me/budgets/alerts/{id}/read` (persisted, per-budget configurable threshold notifications)
