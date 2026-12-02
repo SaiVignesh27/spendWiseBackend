@@ -1,13 +1,14 @@
 spring:
   application:
-    name: spendwise-api
+    name: vekivo-api
   datasource:
     url: jdbc:postgresql://${PGHOST}:${PGPORT}/${PGDATABASE}?sslmode=${PGSSLMODE:require}
     username: ${PGUSER}
     password: ${PGPASSWORD}
     hikari:
       # Neon scales to zero and drops idle connections; recycle them before it does.
-      minimum-idle: 2
+      # Opening a connection costs several round trips to Neon; keep enough warm for parallel reads.
+      minimum-idle: 5
       max-lifetime: 240000
       idle-timeout: 120000
   jpa:
@@ -31,12 +32,16 @@ server:
     mime-types: application/json,text/csv
     min-response-size: 1024
 app:
+  admin:
+    # Seconds the admin dashboard response is reused. Admin expense/user writes clear it early.
+    dashboard-cache-ttl-seconds: ${ADMIN_DASHBOARD_CACHE_TTL_SECONDS:60}
   jwt:
     secret: ${JWT_SECRET}
     access-token-minutes: ${JWT_ACCESS_MINUTES:15}
     refresh-token-days: ${JWT_REFRESH_DAYS:30}
   cors:
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173,http://localhost:8081}
+    # Required: comma-separated list of frontend origins. No default, so nothing is allowed unless configured.
+    allowed-origins: ${CORS_ALLOWED_ORIGINS}
 springdoc:
   # The API reference is off unless OPENAPI_ENABLED=true (local development only).
   api-docs:

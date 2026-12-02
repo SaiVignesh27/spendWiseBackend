@@ -12,6 +12,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET to a base64-encoded random key}
       APP_ADMIN_EMAIL: ${APP_ADMIN_EMAIL:-}
       APP_ADMIN_PASSWORD: ${APP_ADMIN_PASSWORD:-}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?Set CORS_ALLOWED_ORIGINS in backend/.env (comma-separated frontend origins)}
     ports:
       # 8081 on the host: port 8080 is taken on the LAN address by a local Apache service.
       - "8081:8080"

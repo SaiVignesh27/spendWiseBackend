@@ -1,4 +1,4 @@
-# SpendWise API
+# Vekivo API
 
 Spring Boot 3 / Java 21 REST API with PostgreSQL, Flyway migrations, BCrypt passwords, short-lived JWT access tokens, and rotating hashed refresh tokens.
 
@@ -31,7 +31,7 @@ The API uses the Neon Postgres database. There is no local database container.
    Set-Clipboard $jwtSecret
    ```
 
-   Passwords must have at least 6 characters and include an uppercase letter, a lowercase letter, a number, and a special character. `.env` is ignored by Git; do not commit it or share its values.
+   Passwords must have at least 8 characters and include an uppercase letter, a lowercase letter, a number, and a special character. `.env` is ignored by Git; do not commit it or share its values.
 
 ### Run with Docker
 
@@ -60,6 +60,9 @@ Anyone can create an account with POST /api/v1/auth/signup (the app's Create acc
 ### Deploy to Railway
 
 Deploy this directory as the backend service (set the service root directory to `backend`). Set `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, and `PGSSLMODE=require` to the Neon direct (unpooled) connection values, plus a strong random `JWT_SECRET`. Set all of these as Railway variables; never put them in the repository.
+
+Railway sits in front of the API as a proxy, so set `AUTH_RATE_LIMIT_TRUST_FORWARDED_FOR=true` as a Railway variable. Without it, every user shares the proxy's IP and the login rate limit locks everyone out after a few attempts. Only enable it behind a proxy that you control.
+
 ## Logs and observability
 
 Each API call writes one line: method, path, status and total time, for example `http method=POST path=/api/v1/auth/login status=401 ms=1934`. Business flows (`auth.login`, `auth.signup`, `auth.refresh`, `expense.*`, `budget.*`, `dashboard.*`) write one line per timed step, so a slow step is visible, for example `flow=auth.login step=verify-password ms=401`. Every line carries `rid` (request id) and `user` (authenticated user id) when known. Request bodies, tokens and passwords are never logged.
@@ -68,13 +71,15 @@ Failed logins are logged as `result=rejected` without the email, and refresh-tok
 
 ## Security notes
 
-- Access tokens are HS256, 15 minutes, and must carry issuer `spendwise-api`, audience `spendwise-app` and type `access`. Refresh tokens are opaque, hashed at rest and rotated on every use. Reusing a rotated token ends every session of that user.
+- Access tokens are HS256, 15 minutes, and must carry issuer `vekivo-api`, audience `vekivo-app` and type `access`. Refresh tokens are opaque, hashed at rest and rotated on every use. Reusing a rotated token ends every session of that user.
 - Changing a password ends every session of that account.
 - Not yet implemented: rate limiting on `/auth/login` and `/auth/signup`. Apply it at the hosting proxy or add a limiter that trusts the real client IP.
 ## Endpoints
 
 - `POST /api/v1/auth/signup` (public), `POST /api/v1/auth/login`, `/refresh`, `/logout`; authenticated `GET|PUT /api/v1/auth/me` for account details/password (self-service password changes verify the current password)
-- `GET|POST /api/v1/users/me/expenses`; `PUT|DELETE /api/v1/users/me/expenses/{id}`
+Expense and budget categories are normalized to Food, Health, Bills, Housing, Transport, Shopping, Entertainment, Education, Travel and Other (Dining, Healthcare and Utilities are folded into Food, Health and Bills).
+
+- `GET|POST /api/v1/users/me/expenses`; `PUT|DELETE /api/v1/users/me/expenses/{id}`. A GET without `from`/`to` returns only the newest 1000 expenses (optionally filtered by `category`; `q` is a case-insensitive text search over item, category and payment platform, trimmed, at most 100 characters); pass a date range to reach older history.
 - `GET|POST /api/v1/users/me/budgets`; `PUT|DELETE /api/v1/users/me/budgets/{id}`
 - `GET /api/v1/users/me/budgets/alerts`; `PUT /api/v1/users/me/budgets/alerts/{id}/read` (persisted, per-budget configurable threshold notifications)
 - `GET|POST /api/v1/users/me/salaries`; `PUT /api/v1/users/me/salaries/{id}`. Each regular account has one salary record; edit it instead of creating another.
