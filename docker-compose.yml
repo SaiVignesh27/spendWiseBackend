@@ -3,6 +3,8 @@ services:
   api:
     build: .
     environment:
+      # JSON logs by default; set LOG_FORMAT= (empty) in backend/.env for plain text.
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ${LOG_FORMAT-logstash}
       PGHOST: ${PGHOST:?Set PGHOST (Neon host) in backend/.env}
       PGPORT: ${PGPORT:-5432}
       PGDATABASE: ${PGDATABASE:?Set PGDATABASE in backend/.env}

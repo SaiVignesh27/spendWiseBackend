@@ -97,7 +97,7 @@ public class AuthService {
                     return new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Email or password is incorrect");
                 });
         AuthResponse response = FlowLog.step(LOGIN, "issue-tokens", () -> issue(user));
-        MDC.put("user", user.getId().toString());
+        MDC.put("userId", user.getId().toString());
         LOG.info("flow={} result=ok", LOGIN);
         return response;
     }

@@ -3,6 +3,7 @@ package com.vekivo.expense;
 import com.vekivo.budget.BudgetService;
 import com.vekivo.common.AppZone;
 import com.vekivo.common.FlowLog;
+import com.vekivo.common.Paging;
 import com.vekivo.expense.ExpenseController.ExpenseRequest;
 import com.vekivo.expense.ExpenseController.ExpenseView;
 import com.vekivo.user.User;
@@ -24,9 +25,11 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class ExpenseService {
     private static final Logger LOG = LoggerFactory.getLogger(ExpenseService.class);
-    /** Upper bound on rows returned by one list call, with or without a date range (newest rows win). */
+    /** Default and maximum page size of one list call, with or without a date range (newest rows first). */
     static final int MAX_LIST_ROWS = 1000;
     static final int MAX_SEARCH_LENGTH = 100;
+    private static final Instant FAR_PAST = Instant.parse("0001-01-01T00:00:00Z");
+    private static final Instant FAR_FUTURE = Instant.parse("9999-12-31T23:59:59Z");
     private static final Set<String> UPI_APPS = Set.of("GOOGLE_PAY", "PHONEPE", "PAYTM", "BHIM", "AMAZON_PAY", "OTHER");
 
     private final ExpenseRepository expenses;
@@ -40,26 +43,44 @@ public class ExpenseService {
     }
 
     @Transactional(readOnly = true)
-    public List<ExpenseView> list(UUID userId, Instant from, Instant to, String category, String q) {
+    public List<ExpenseView> list(UUID userId, Instant from, Instant to, String category, String q,
+                                  String paymentMethod, String paymentPlatform, Integer pageNumber, Integer size) {
         String search = likePattern(normalizeSearch(q));
-        List<Expense> results;
-        PageRequest page = PageRequest.of(0, MAX_LIST_ROWS);
+        PaymentFilter payment = PaymentFilter.from(paymentMethod, paymentPlatform);
+        PageRequest page = Paging.of(pageNumber, size, MAX_LIST_ROWS, MAX_LIST_ROWS);
+        requireOrdered(from, to);
+        List<Expense> results = FlowLog.step("expense.list", "query", () -> expenses.findFiltered(
+                userId, start(from, to), end(to), normalize(category), search,
+                payment.paymentMethod(), payment.paymentPlatform(), page));
+        LOG.info("flow=expense.list rows={}", results.size());
+        return results.stream().map(ExpenseView::from).toList();
+    }
+
+    /** Total and count over exactly the rows list() pages through. */
+    @Transactional(readOnly = true)
+    public ExpenseSummary summary(UUID userId, Instant from, Instant to, String category, String q,
+                                  String paymentMethod, String paymentPlatform) {
+        String search = likePattern(normalizeSearch(q));
+        PaymentFilter payment = PaymentFilter.from(paymentMethod, paymentPlatform);
+        requireOrdered(from, to);
+        return FlowLog.step("expense.summary", "query", () -> expenses.summarize(
+                userId, start(from, to), end(to), normalize(category), search,
+                payment.paymentMethod(), payment.paymentPlatform()));
+    }
+
+    /** No range means all history; a lone 'to' starts at the epoch. */
+    private static Instant start(Instant from, Instant to) {
+        return from != null ? from : to == null ? FAR_PAST : Instant.EPOCH;
+    }
+
+    private static Instant end(Instant to) {
+        return to == null ? FAR_FUTURE : to;
+    }
+
+    private void requireOrdered(Instant from, Instant to) {
         if (from != null && to != null && !from.isBefore(to)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "'from' must be before 'to'");
         }
-        if (from == null && to == null) {
-            // Without a range, return only the newest rows (older history needs a date range).
-            results = FlowLog.step("expense.list", "query", () -> expenses.findRecentFiltered(
-                    userId, normalize(category), search, page));
-        } else {
-            Instant start = from == null ? Instant.EPOCH : from;
-            Instant end = to == null ? Instant.parse("9999-12-31T23:59:59Z") : to;
-            // Newest first, capped at MAX_LIST_ROWS: a wide range returns its newest rows; narrow the range for the rest.
-            results = FlowLog.step("expense.list", "query", () -> expenses.findFiltered(
-                    userId, start, end, normalize(category), search, page));
-        }
-        LOG.info("flow=expense.list rows={}", results.size());
-        return results.stream().map(ExpenseView::from).toList();
     }
 
     @Transactional
@@ -114,7 +135,7 @@ public class ExpenseService {
     }
 
     /** Trimmed search text, or null when blank. Longer than MAX_SEARCH_LENGTH is a 400. */
-    static String normalizeSearch(String q) {
+    public static String normalizeSearch(String q) {
         if (q == null || q.isBlank()) return null;
         String term = q.trim();
         if (term.length() > MAX_SEARCH_LENGTH) {
@@ -128,7 +149,7 @@ public class ExpenseService {
      * Builds the bound LIKE pattern: lowercase, wrapped in %...%, with %, _ and the escape char '!'
      * escaped so user text matches literally. Returns null when there is no search.
      */
-    static String likePattern(String term) {
+    public static String likePattern(String term) {
         if (term == null) return null;
         String escaped = term.toLowerCase(Locale.ROOT)
                 .replace("!", "!!")

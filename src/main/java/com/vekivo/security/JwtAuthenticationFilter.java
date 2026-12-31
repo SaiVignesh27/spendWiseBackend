@@ -81,7 +81,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     UserPrincipal principal = UserPrincipal.from(user.get());
                     SecurityContextHolder.getContext().setAuthentication(
                             new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities()));
-                    MDC.put("user", principal.id().toString());
+                    MDC.put("userId", principal.id().toString());
                 } else {
                     LOG.warn("auth rejected: account missing, inactive, or token predates a password change");
                 }

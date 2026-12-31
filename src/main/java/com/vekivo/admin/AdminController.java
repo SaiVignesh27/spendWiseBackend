@@ -5,9 +5,11 @@ import com.vekivo.budget.BudgetController.BudgetView;
 import com.vekivo.budget.BudgetService;
 import com.vekivo.common.AppZone;
 import com.vekivo.common.FlowLog;
+import com.vekivo.common.Paging;
 import com.vekivo.expense.ExpenseController.ExpenseView;
 import com.vekivo.expense.ExpenseRepository;
 import com.vekivo.expense.ExpenseService;
+import com.vekivo.expense.ExpenseSummary;
 import com.vekivo.expense.MonthlyTrend;
 import com.vekivo.expense.PaymentFilter;
 import com.vekivo.auth.AuthService;
@@ -54,22 +56,21 @@ public class AdminController {
     private final ExpenseService expenseService;
     private final AuthService authService;
     private final BudgetService budgetService;
-    private final AdminDashboardCache dashboardCache;
 
     static final int USERS_DEFAULT_PAGE_SIZE = 50;
     static final int USERS_MAX_PAGE_SIZE = 200;
+    private static final int EXPENSES_MAX_PAGE_SIZE = 500;
 
     public AdminController(UserRepository users, ExpenseRepository expenses,
                            com.vekivo.budget.BudgetRepository budgets,
                            ExpenseService expenseService, AuthService authService,
-                           BudgetService budgetService, AdminDashboardCache dashboardCache) {
+                           BudgetService budgetService) {
         this.users = users;
         this.expenses = expenses;
         this.budgets = budgets;
         this.expenseService = expenseService;
         this.authService = authService;
         this.budgetService = budgetService;
-        this.dashboardCache = dashboardCache;
     }
 
     /** One call for the admin account view: profile, this month's spend, budgets and latest expenses. */
@@ -94,10 +95,6 @@ public class AdminController {
     @GetMapping("/dashboard")
     @Transactional(readOnly = true)
     AdminDashboard dashboard() {
-        return dashboardCache.get(this::buildDashboard);
-    }
-
-    private AdminDashboard buildDashboard() {
         Instant now = Instant.now();
         LocalDate currentMonth = AppZone.currentMonth();
         Instant monthStart = AppZone.startOfMonth(currentMonth);
@@ -154,25 +151,47 @@ public class AdminController {
     /** Newest first. Without page/size this returns the first 50 users; size is capped at 200. */
     @GetMapping("/users")
     List<UserView> listUsers(@RequestParam(required = false) Integer page,
-                             @RequestParam(required = false) Integer size) {
-        return users.findAll(usersPageRequest(page, size)).stream().map(UserView::from).toList();
+                             @RequestParam(required = false) Integer size,
+                             @RequestParam(required = false) String q,
+                             @RequestParam(required = false) String status,
+                             @RequestParam(required = false) String role) {
+        return users.search(userSearch(q), oneOf("status", status, "ACTIVE", "INACTIVE"),
+                        oneOf("role", role, "USER", "ADMIN"), usersPageRequest(page, size))
+                .stream().map(UserView::from).toList();
+    }
+
+    @GetMapping("/users/count")
+    UserCount countUsers(@RequestParam(required = false) String q,
+                         @RequestParam(required = false) String status,
+                         @RequestParam(required = false) String role) {
+        return new UserCount(users.countMatching(userSearch(q), oneOf("status", status, "ACTIVE", "INACTIVE"),
+                oneOf("role", role, "USER", "ADMIN")));
+    }
+
+    private static String userSearch(String q) {
+        return ExpenseService.likePattern(ExpenseService.normalizeSearch(q));
+    }
+
+    /** Null when blank; a 400 when it is not one of the allowed values. */
+    static String oneOf(String name, String value, String... allowed) {
+        if (value == null || value.isBlank()) return null;
+        if (!List.of(allowed).contains(value)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "'" + name + "' must be " + String.join(" or ", allowed));
+        }
+        return value;
     }
 
     static PageRequest usersPageRequest(Integer page, Integer size) {
-        int safePage = page == null ? 0 : Math.max(page, 0);
-        int requested = size == null ? USERS_DEFAULT_PAGE_SIZE : size;
-        int safeSize = Math.min(Math.max(requested, 1), USERS_MAX_PAGE_SIZE);
-        return PageRequest.of(safePage, safeSize, Sort.by(Sort.Direction.DESC, "createdAt"));
+        return Paging.of(page, size, USERS_DEFAULT_PAGE_SIZE, USERS_MAX_PAGE_SIZE)
+                .withSort(Sort.by(Sort.Direction.DESC, "createdAt", "id"));
     }
 
-    // Every write below invalidates the dashboard cache AFTER its service call returns. The service
-    // transactions commit on return, so a reload after this point sees the new data.
     @PostMapping("/users")
     @ResponseStatus(HttpStatus.CREATED)
     com.vekivo.auth.AuthController.UserView createUser(@Valid @RequestBody CreateUserRequest request) {
         com.vekivo.auth.AuthController.UserView created =
                 authService.createUser(request.fullName(), request.email(), request.password());
-        dashboardCache.invalidate();
         return created;
     }
 
@@ -188,7 +207,6 @@ public class AdminController {
         }
         com.vekivo.auth.AuthController.UserView updated = authService.updateManagedUser(principal.id(), userId,
                 request.fullName(), request.email(), request.newPassword(), request.adminCurrentPassword());
-        dashboardCache.invalidate();
         return updated;
     }
 
@@ -203,7 +221,6 @@ public class AdminController {
                     "Administrators can only change regular user account status");
         }
         com.vekivo.auth.AuthController.UserView updated = authService.updateManagedUserStatus(userId, request.status());
-        dashboardCache.invalidate();
         return updated;
     }
 
@@ -212,15 +229,30 @@ public class AdminController {
     List<AdminExpenseView> recentExpenses(@AuthenticationPrincipal UserPrincipal principal,
                                           @PathVariable UUID userId,
                                           @RequestParam(required = false) Instant from,
-                                          @RequestParam(required = false) Instant to) {
+                                          @RequestParam(required = false) Instant to,
+                                          @RequestParam(required = false) String category,
+                                          @RequestParam(required = false) String q,
+                                          @RequestParam(required = false) String paymentMethod,
+                                          @RequestParam(required = false) String paymentPlatform,
+                                          @RequestParam(required = false) Integer page,
+                                          @RequestParam(required = false) Integer size) {
+        User owner = requireManagedUser(principal, userId);
+        int capped = size == null ? EXPENSES_MAX_PAGE_SIZE : Math.min(size, EXPENSES_MAX_PAGE_SIZE);
+        return expenseService.list(userId, from, to, category, q, paymentMethod, paymentPlatform, page, capped)
+                .stream().map(expense -> AdminExpenseView.from(expense, owner)).toList();
+    }
+
+    @GetMapping("/users/{userId}/expenses/summary")
+    ExpenseSummary expenseSummary(@AuthenticationPrincipal UserPrincipal principal,
+                                  @PathVariable UUID userId,
+                                  @RequestParam(required = false) Instant from,
+                                  @RequestParam(required = false) Instant to,
+                                  @RequestParam(required = false) String category,
+                                  @RequestParam(required = false) String q,
+                                  @RequestParam(required = false) String paymentMethod,
+                                  @RequestParam(required = false) String paymentPlatform) {
         requireManagedUser(principal, userId);
-        Instant start = from == null ? Instant.EPOCH : from;
-        Instant end = to == null ? Instant.parse("9999-12-31T23:59:59Z") : to;
-        if (!start.isBefore(end)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "'from' must be before 'to'");
-        }
-        return expenses.findRecentInRange(userId, start, end, PageRequest.of(0, 500)).stream()
-                .map(AdminExpenseView::from).toList();
+        return expenseService.summary(userId, from, to, category, q, paymentMethod, paymentPlatform);
     }
 
     @PostMapping("/users/{userId}/expenses")
@@ -230,7 +262,6 @@ public class AdminController {
                                    com.vekivo.expense.ExpenseController.ExpenseRequest request) {
         User owner = requireManagedUser(principal, userId);
         ExpenseView expense = expenseService.create(userId, request);
-        dashboardCache.invalidate();
         return AdminExpenseView.from(expense, owner);
     }
 
@@ -241,7 +272,6 @@ public class AdminController {
                                    com.vekivo.expense.ExpenseController.ExpenseRequest request) {
         User owner = requireManagedUser(principal, userId);
         ExpenseView expense = expenseService.update(userId, expenseId, request);
-        dashboardCache.invalidate();
         return AdminExpenseView.from(expense, owner);
     }
 
@@ -251,7 +281,6 @@ public class AdminController {
                        @PathVariable UUID userId, @PathVariable UUID expenseId) {
         requireManagedUser(principal, userId);
         expenseService.delete(userId, expenseId);
-        dashboardCache.invalidate();
     }
 
     @GetMapping("/users/{userId}/analytics")
@@ -293,6 +322,7 @@ public class AdminController {
         return target;
     }
 
+    public record UserCount(long total) {}
     public record CreateUserRequest(@NotBlank @Size(max = 100) String fullName,
                                     @NotBlank @Email @Size(max = 255) String email,
                                     @NotBlank @Size(max = 72) String password) {}

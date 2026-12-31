@@ -1,6 +1,5 @@
 package com.vekivo.expense;
 
-import com.vekivo.admin.AdminDashboardCache;
 import com.vekivo.security.UserPrincipal;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Digits;
@@ -30,11 +29,9 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/v1/users/me/expenses")
 public class ExpenseController {
     private final ExpenseService expenseService;
-    private final AdminDashboardCache dashboardCache;
 
-    public ExpenseController(ExpenseService expenseService, AdminDashboardCache dashboardCache) {
+    public ExpenseController(ExpenseService expenseService) {
         this.expenseService = expenseService;
-        this.dashboardCache = dashboardCache;
     }
 
     @GetMapping
@@ -42,27 +39,41 @@ public class ExpenseController {
                            @RequestParam(required = false) Instant from,
                            @RequestParam(required = false) Instant to,
                            @RequestParam(required = false) String category,
-                           @RequestParam(required = false) String q) {
+                           @RequestParam(required = false) String q,
+                           @RequestParam(required = false) String paymentMethod,
+                           @RequestParam(required = false) String paymentPlatform,
+                           @RequestParam(required = false) Integer page,
+                           @RequestParam(required = false) Integer size) {
         requireRegularUser(principal);
-        return expenseService.list(principal.id(), from, to, category, q);
+        return expenseService.list(principal.id(), from, to, category, q,
+                paymentMethod, paymentPlatform, page, size);
+    }
+
+    /** Total and row count over every row the list filters match, not just one page. */
+    @GetMapping("/summary")
+    ExpenseSummary summary(@AuthenticationPrincipal UserPrincipal principal,
+                           @RequestParam(required = false) Instant from,
+                           @RequestParam(required = false) Instant to,
+                           @RequestParam(required = false) String category,
+                           @RequestParam(required = false) String q,
+                           @RequestParam(required = false) String paymentMethod,
+                           @RequestParam(required = false) String paymentPlatform) {
+        requireRegularUser(principal);
+        return expenseService.summary(principal.id(), from, to, category, q, paymentMethod, paymentPlatform);
     }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     ExpenseView create(@AuthenticationPrincipal UserPrincipal principal, @Valid @RequestBody ExpenseRequest request) {
         requireRegularUser(principal);
-        ExpenseView created = expenseService.create(principal.id(), request);
-        dashboardCache.invalidate();
-        return created;
+        return expenseService.create(principal.id(), request);
     }
 
     @PutMapping("/{id}")
     ExpenseView update(@AuthenticationPrincipal UserPrincipal principal, @PathVariable UUID id,
                        @Valid @RequestBody ExpenseRequest request) {
         requireRegularUser(principal);
-        ExpenseView updated = expenseService.update(principal.id(), id, request);
-        dashboardCache.invalidate();
-        return updated;
+        return expenseService.update(principal.id(), id, request);
     }
 
     @DeleteMapping("/{id}")
@@ -70,7 +81,6 @@ public class ExpenseController {
     void delete(@AuthenticationPrincipal UserPrincipal principal, @PathVariable UUID id) {
         requireRegularUser(principal);
         expenseService.delete(principal.id(), id);
-        dashboardCache.invalidate();
     }
 
     private void requireRegularUser(UserPrincipal principal) {
