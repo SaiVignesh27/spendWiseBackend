@@ -65,9 +65,20 @@ Railway sits in front of the API as a proxy, so set `AUTH_RATE_LIMIT_TRUST_FORWA
 
 ## Logs and observability
 
-Each API call writes one line: method, path, status and total time, for example `http method=POST path=/api/v1/auth/login status=401 ms=1934`. Business flows (`auth.login`, `auth.signup`, `auth.refresh`, `expense.*`, `budget.*`, `dashboard.*`) write one line per timed step, so a slow step is visible, for example `flow=auth.login step=verify-password ms=401`. Every line carries `rid` (request id) and `user` (authenticated user id) when known. Request bodies, tokens and passwords are never logged.
+Logs go to stdout: plain text when run with Maven, one JSON object per line in Docker (`LOGGING_STRUCTURED_FORMAT_CONSOLE=logstash`, built into Spring Boot). With Docker Compose, set `LOG_FORMAT=` (empty) in `.env` for plain text.
 
-Failed logins are logged as `result=rejected` without the email, and refresh-token reuse is logged as a warning that also ends the user's sessions.
+Every line carries `requestId` (also returned in the `X-Request-Id` response header, so a user report can be matched to its logs) and, when authenticated, `userId`.
+
+| Line | Level | Fields |
+|------|-------|--------|
+| Access, one per API call (`/actuator` excluded) | INFO | `method`, `route` (template such as `/api/v1/users/me/expenses/{id}`; `UNMATCHED` when rejected before routing), `path`, `status`, `durationMs` |
+| Handled 4xx | WARN | `status`, `reason` |
+| 5xx | ERROR | `status`, `reason`, `stack_trace` |
+| Timed business step | INFO | `flow`, `step`, `durationMs` |
+
+Request bodies, query strings, tokens, passwords and emails are never logged.
+
+In Loki, group by `route` and keep `userId`/`requestId` as parsed fields, not stream labels (too many distinct values). Example: `{app="vekivo-api"} | json | status >= 500`.
 
 ## Security notes
 

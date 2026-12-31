@@ -27,7 +27,9 @@ public final class FlowLog {
         try {
             return work.get();
         } finally {
-            LOG.info("flow={} step={} ms={}", flow, step, elapsedMs(started));
+            long durationMs = elapsedMs(started);
+            LOG.atInfo().addKeyValue("flow", flow).addKeyValue("step", step).addKeyValue("durationMs", durationMs)
+                    .log("flow={} step={} durationMs={}", flow, step, durationMs);
         }
     }
 

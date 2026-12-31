@@ -19,32 +19,7 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
     List<Expense> findTop20ByUserIdOrderByExpenseDateTimeDesc(UUID userId);
     @EntityGraph(attributePaths = "user")
     List<Expense> findTop10ByOrderByExpenseDateTimeDesc();
-    @Query("""
-        select e from Expense e
-        where e.user.id = :userId
-          and e.expenseDateTime >= :from
-          and e.expenseDateTime < :to
-        order by e.expenseDateTime desc
-        """)
-    List<Expense> findRecentInRange(@Param("userId") UUID userId, @Param("from") Instant from,
-                                    @Param("to") Instant to, Pageable pageable);
     Optional<Expense> findByIdAndUserId(UUID id, UUID userId);
-
-    /**
-     * Newest rows first; the Pageable caps the result (used when no date range is sent).
-     * {@code search} is a lowercase LIKE pattern built by ExpenseService.likePattern, or null for no search.
-     */
-    @Query("""
-        select e from Expense e
-        where e.user.id = :userId
-          and (:category is null or e.category = :category)
-          and (:search is null or lower(e.item) like :search escape '!'
-               or lower(e.category) like :search escape '!'
-               or lower(e.paymentPlatform) like :search escape '!')
-        order by e.expenseDateTime desc
-        """)
-    List<Expense> findRecentFiltered(@Param("userId") UUID userId, @Param("category") String category,
-                                     @Param("search") String search, Pageable pageable);
 
     /** Projection rows for CSV export. Must run inside a transaction; projections keep rows out of the persistence context. */
     @QueryHints(@QueryHint(name = "org.hibernate.fetchSize", value = "500"))
@@ -58,6 +33,10 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
         """)
     Stream<ExportRow> streamExportRows(@Param("userId") UUID userId);
 
+    /**
+     * Newest rows first; the Pageable caps the result. Null filters match everything;
+     * {@code search} is a lowercase LIKE pattern built by ExpenseService.likePattern.
+     */
     @Query("""
         select e from Expense e
         where e.user.id = :userId
@@ -67,11 +46,34 @@ public interface ExpenseRepository extends JpaRepository<Expense, UUID> {
           and (:search is null or lower(e.item) like :search escape '!'
                or lower(e.category) like :search escape '!'
                or lower(e.paymentPlatform) like :search escape '!')
-        order by e.expenseDateTime desc
+          and (:paymentMethod is null or e.paymentMethod = :paymentMethod)
+          and (:paymentPlatform is null or e.paymentPlatform = :paymentPlatform)
+        order by e.expenseDateTime desc, e.id desc
         """)
     List<Expense> findFiltered(@Param("userId") UUID userId, @Param("from") Instant from,
                                @Param("to") Instant to, @Param("category") String category,
-                               @Param("search") String search, Pageable pageable);
+                               @Param("search") String search,
+                               @Param("paymentMethod") String paymentMethod,
+                               @Param("paymentPlatform") String paymentPlatform, Pageable pageable);
+
+    /** Totals over the same filters as findFiltered. */
+    @Query("""
+        select new com.vekivo.expense.ExpenseSummary(coalesce(sum(e.amount), 0), count(e)) from Expense e
+        where e.user.id = :userId
+          and e.expenseDateTime >= :from
+          and e.expenseDateTime < :to
+          and (:category is null or e.category = :category)
+          and (:search is null or lower(e.item) like :search escape '!'
+               or lower(e.category) like :search escape '!'
+               or lower(e.paymentPlatform) like :search escape '!')
+          and (:paymentMethod is null or e.paymentMethod = :paymentMethod)
+          and (:paymentPlatform is null or e.paymentPlatform = :paymentPlatform)
+        """)
+    ExpenseSummary summarize(@Param("userId") UUID userId, @Param("from") Instant from,
+                             @Param("to") Instant to, @Param("category") String category,
+                             @Param("search") String search,
+                             @Param("paymentMethod") String paymentMethod,
+                             @Param("paymentPlatform") String paymentPlatform);
 
     long countByUserId(UUID userId);
 

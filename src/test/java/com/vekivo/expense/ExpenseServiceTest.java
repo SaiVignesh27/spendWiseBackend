@@ -81,13 +81,14 @@ class ExpenseServiceTest {
     @Test
     void capsTheUnrangedListToTheNewestThousandExpenses() {
         UUID userId = UUID.randomUUID();
-        when(expenses.findRecentFiltered(any(), any(), any(), any())).thenReturn(List.of());
+        when(expenses.findFiltered(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(List.of());
         ExpenseService service = new ExpenseService(expenses, users, budgets);
 
-        service.list(userId, null, null, null, null);
+        service.list(userId, null, null, null, null, null, null, null, null);
 
         org.mockito.ArgumentCaptor<Pageable> captor = org.mockito.ArgumentCaptor.forClass(Pageable.class);
-        verify(expenses).findRecentFiltered(org.mockito.ArgumentMatchers.eq(userId),
+        verify(expenses).findFiltered(org.mockito.ArgumentMatchers.eq(userId), any(), any(),
+                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(),
                 org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(), captor.capture());
         assertEquals(1000, captor.getValue().getPageSize());
         assertEquals(0, captor.getValue().getPageNumber());
@@ -123,14 +124,14 @@ class ExpenseServiceTest {
     @Test
     void passesTheTrimmedSearchTermToTheRepository() {
         UUID userId = UUID.randomUUID();
-        when(expenses.findRecentFiltered(any(), any(), any(), any())).thenReturn(List.of());
+        when(expenses.findFiltered(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(List.of());
         ExpenseService service = new ExpenseService(expenses, users, budgets);
 
-        service.list(userId, null, null, null, "  Coffee  ");
+        service.list(userId, null, null, null, "  Coffee  ", null, null, null, null);
 
         org.mockito.ArgumentCaptor<String> captor = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(expenses).findRecentFiltered(org.mockito.ArgumentMatchers.eq(userId),
-                org.mockito.ArgumentMatchers.isNull(), captor.capture(), any());
+        verify(expenses).findFiltered(org.mockito.ArgumentMatchers.eq(userId), any(), any(),
+                org.mockito.ArgumentMatchers.isNull(), captor.capture(), any(), any(), any());
         assertEquals("%coffee%", captor.getValue());
     }
 
@@ -141,10 +142,10 @@ class ExpenseServiceTest {
         String tooLong = "a".repeat(101);
 
         ResponseStatusException exception = assertThrows(
-                ResponseStatusException.class, () -> service.list(userId, null, null, null, tooLong));
+                ResponseStatusException.class, () -> service.list(userId, null, null, null, tooLong, null, null, null, null));
 
         assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
-        verify(expenses, never()).findRecentFiltered(any(), any(), any(), any());
+        verify(expenses, never()).findFiltered(any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -153,17 +154,36 @@ class ExpenseServiceTest {
         when(users.getReferenceById(userId)).thenReturn(
                 new User(userId, "A User", "user@example.test", "hash", "USER", "ACTIVE"));
         when(expenses.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
-        when(expenses.findRecentFiltered(any(), any(), any(), any())).thenReturn(List.of());
+        when(expenses.findFiltered(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(List.of());
         ExpenseService service = new ExpenseService(expenses, users, budgets);
 
         service.create(userId, new ExpenseRequest("Lunch", new BigDecimal("10.00"), " dining ", "CASH",
                 null, null, Instant.parse("2026-11-24T05:00:00Z"), null));
-        service.list(userId, null, null, "Healthcare", null);
+        service.list(userId, null, null, "Healthcare", null, null, null, null, null);
 
         org.mockito.ArgumentCaptor<Expense> captor = org.mockito.ArgumentCaptor.forClass(Expense.class);
         verify(expenses).save(captor.capture());
         assertEquals("Food", captor.getValue().getCategory());
-        verify(expenses).findRecentFiltered(org.mockito.ArgumentMatchers.eq(userId),
-                org.mockito.ArgumentMatchers.eq("Health"), any(), any());
+        verify(expenses).findFiltered(org.mockito.ArgumentMatchers.eq(userId), any(), any(),
+                org.mockito.ArgumentMatchers.eq("Health"), any(), any(), any(), any());
+    }
+
+    @Test
+    void listAndSummaryApplyTheSameFilters() {
+        UUID userId = UUID.randomUUID();
+        ExpenseService service = new ExpenseService(expenses, users, budgets);
+        Instant from = Instant.parse("2026-11-01T00:00:00Z");
+        Instant to = Instant.parse("2026-12-01T00:00:00Z");
+
+        service.list(userId, from, to, "dining", " Tea ", null, "phonepe", 1, 20);
+        service.summary(userId, from, to, "dining", " Tea ", null, "phonepe");
+
+        verify(expenses).findFiltered(userId, from, to, "Food", "%tea%", "UPI", "PHONEPE",
+                org.springframework.data.domain.PageRequest.of(1, 20));
+        verify(expenses).summarize(userId, from, to, "Food", "%tea%", "UPI", "PHONEPE");
+        assertThrows(ResponseStatusException.class,
+                () -> service.summary(userId, null, null, null, null, "bitcoin", null));
+        assertThrows(ResponseStatusException.class,
+                () -> service.list(userId, null, null, null, null, "CASH", "PAYTM", null, null));
     }
 }
